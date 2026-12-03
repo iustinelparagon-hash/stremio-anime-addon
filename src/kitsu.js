@@ -135,6 +135,13 @@ export async function getAnimeMeta(kitsuId) {
       .map((g) => g.attributes?.name)
       .filter(Boolean);
 
+    const fallbackThumb =
+      attrs.coverImage?.large ||
+      attrs.coverImage?.original ||
+      attrs.posterImage?.large ||
+      attrs.posterImage?.medium ||
+      undefined;
+
     const videos = [];
     const seenEpNumbers = new Set();
 
@@ -169,7 +176,11 @@ export async function getAnimeMeta(kitsuId) {
         episode: epNum,
         released,
         overview: `${statusNote}${epAttrs.synopsis || ""}`.trim(),
-        thumbnail: epAttrs.thumbnail?.original || undefined,
+        thumbnail:
+          epAttrs.thumbnail?.original ||
+          epAttrs.thumbnail?.large ||
+          epAttrs.thumbnail?.medium ||
+          fallbackThumb,
       });
     }
 
