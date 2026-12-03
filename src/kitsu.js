@@ -220,9 +220,8 @@ export async function getAnimeMeta(kitsuId) {
       }
 
       const rawTitle = epAttrs.canonicalTitle || epAttrs.titles?.en || `Episode ${epNum}`;
-      const released = epAttrs.airdate
-        ? new Date(epAttrs.airdate).toISOString()
-        : undefined;
+      const airTs = epAttrs.airdate ? Date.parse(epAttrs.airdate) : NaN;
+      const released = Number.isFinite(airTs) ? new Date(airTs).toISOString() : undefined;
 
       // Group long-running anime (>100 eps) into 100-episode seasons for easy navigation
       // while keeping absolute episode numbers and kitsu:<id>:<epNum> for streams.

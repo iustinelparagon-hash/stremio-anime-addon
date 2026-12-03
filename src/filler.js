@@ -48,29 +48,33 @@ function toSlug(title) {
  * Fetch and cache the complete AnimeFillerList /shows directory (normalizedTitle -> slug).
  */
 async function getShowDirectory() {
-  return directoryCache.getOrFetch("afl-directory", async () => {
-    const map = new Map();
-    try {
-      const res = await fetch("https://www.animefillerlist.com/shows", {
-        headers: { "User-Agent": "StremioAnimeAddon/1.0" },
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) return map;
-      const html = await res.text();
-      const linkRegex = /href="\/shows\/([a-z0-9-]+)"[^>]*>([^<]+)<\/a>/gi;
-      let m;
-      while ((m = linkRegex.exec(html)) !== null) {
-        const slug = m[1];
-        const name = m[2].trim();
-        if (slug && name) {
-          map.set(normalizeTitle(name), slug);
+  return directoryCache.getOrFetch(
+    "afl-directory",
+    async () => {
+      const map = new Map();
+      try {
+        const res = await fetch("https://www.animefillerlist.com/shows", {
+          headers: { "User-Agent": "StremioAnimeAddon/1.0" },
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) return map;
+        const html = await res.text();
+        const linkRegex = /href="\/shows\/([a-z0-9-]+)"[^>]*>([^<]+)<\/a>/gi;
+        let m;
+        while ((m = linkRegex.exec(html)) !== null) {
+          const slug = m[1];
+          const name = m[2].trim();
+          if (slug && name) {
+            map.set(normalizeTitle(name), slug);
+          }
         }
+      } catch {
+        // Ignore network errors and rely on direct slug fallback
       }
-    } catch {
-      // Ignore network errors and rely on direct slug fallback
-    }
-    return map;
-  });
+      return map;
+    },
+    { shouldCache: (map) => map.size > 0 }
+  );
 }
 
 /**

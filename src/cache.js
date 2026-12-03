@@ -1,11 +1,13 @@
 /**
- * Simple bounded in-memory TTL cache to avoid hammering APIs and keep RAM bounded.
+ * Bounded in-memory TTL cache with in-flight promise deduplication
+ * to prevent cache stampedes (e.g. 20 parallel Stremio Home requests).
  */
 export class TtlCache {
   constructor(defaultTtlMs = 30 * 60 * 1000, maxEntries = 150) {
     this.defaultTtlMs = defaultTtlMs;
     this.maxEntries = maxEntries;
     this.store = new Map();
+    this.inFlight = new Map();
   }
 
   get(key) {
@@ -31,11 +33,26 @@ export class TtlCache {
     });
   }
 
-  async getOrFetch(key, fetcher, ttlMs = this.defaultTtlMs) {
+  async getOrFetch(key, fetcher, { ttlMs = this.defaultTtlMs, shouldCache = () => true } = {}) {
     const cached = this.get(key);
     if (cached !== undefined) return cached;
-    const value = await fetcher();
-    this.set(key, value, ttlMs);
-    return value;
+
+    const pending = this.inFlight.get(key);
+    if (pending) return pending;
+
+    const promise = (async () => {
+      try {
+        const value = await fetcher();
+        if (shouldCache(value)) {
+          this.set(key, value, ttlMs);
+        }
+        return value;
+      } finally {
+        this.inFlight.delete(key);
+      }
+    })();
+
+    this.inFlight.set(key, promise);
+    return promise;
   }
 }

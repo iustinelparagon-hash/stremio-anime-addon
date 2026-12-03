@@ -12,26 +12,41 @@ function extractImdbIds(val) {
   return arr.filter((x) => typeof x === "string" && x.startsWith("tt"));
 }
 
+async function getFribbList() {
+  return animeListCache.getOrFetch(
+    "fribb-raw-list",
+    async () => {
+      try {
+        const res = await fetch(FRIBB_LIST_URL, {
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!res.ok) return [];
+        const list = await res.json();
+        return Array.isArray(list) ? list : [];
+      } catch {
+        return [];
+      }
+    },
+    { shouldCache: (list) => list.length > 0 }
+  );
+}
+
 export async function getKitsuToImdbMap() {
-  return animeListCache.getOrFetch("fribb-map", async () => {
-    const map = new Map();
-    try {
-      const res = await fetch(FRIBB_LIST_URL, {
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return map;
-      const list = await res.json();
+  return animeListCache.getOrFetch(
+    "fribb-map",
+    async () => {
+      const map = new Map();
+      const list = await getFribbList();
       for (const entry of list) {
         const imdbs = extractImdbIds(entry.imdb_id);
         if (entry.kitsu_id && imdbs.length > 0) {
           map.set(String(entry.kitsu_id), imdbs[0]);
         }
       }
-    } catch {
-      // Ignore network errors and fall back to Cinemeta search
-    }
-    return map;
-  });
+      return map;
+    },
+    { shouldCache: (map) => map.size > 0 }
+  );
 }
 
 // Long-running continuous anime with filler lists that also have later sequel cours on the same IMDb ID
@@ -44,14 +59,11 @@ const CONTINUOUS_ANIME_IMDB_OVERRIDES = new Set([
 ]);
 
 export async function getImdbToKitsuMap() {
-  return animeListCache.getOrFetch("fribb-reverse-map", async () => {
-    const reverse = new Map();
-    try {
-      const res = await fetch(FRIBB_LIST_URL, {
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) return reverse;
-      const list = await res.json();
+  return animeListCache.getOrFetch(
+    "fribb-reverse-map",
+    async () => {
+      const reverse = new Map();
+      const list = await getFribbList();
       const grouped = new Map();
       for (const entry of list) {
         if (!entry.kitsu_id) continue;
@@ -78,11 +90,10 @@ export async function getImdbToKitsuMap() {
           reverse.set(imdbId, bucket.best.kitsuId);
         }
       }
-    } catch {
-      // Ignore
-    }
-    return reverse;
-  });
+      return reverse;
+    },
+    { shouldCache: (map) => map.size > 0 }
+  );
 }
 
 async function resolveImdbId(kitsuId, title, year) {

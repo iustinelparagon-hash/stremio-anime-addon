@@ -15,9 +15,20 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  const hostHeader = req.headers.host || `${HOST}:${PORT}`;
-  const url = new URL(req.url || "/", `http://${hostHeader}`);
-  const pathname = decodeURIComponent(url.pathname);
+  let url;
+  let pathname;
+  try {
+    const hostHeader = req.headers.host || `${HOST}:${PORT}`;
+    url = new URL(req.url || "/", `http://${hostHeader}`);
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+    });
+    res.end(JSON.stringify({ err: "Malformed URL" }));
+    return;
+  }
 
   try {
     const result = await handleAddonRequest(pathname, url.origin);

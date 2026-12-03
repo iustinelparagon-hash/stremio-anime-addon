@@ -13,8 +13,20 @@ export default {
       });
     }
 
-    const url = new URL(request.url);
-    const pathname = decodeURIComponent(url.pathname);
+    let url;
+    let pathname;
+    try {
+      url = new URL(request.url);
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return new Response(JSON.stringify({ err: "Malformed URL" }), {
+        status: 400,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+        },
+      });
+    }
 
     try {
       const result = await handleAddonRequest(pathname, url.origin);

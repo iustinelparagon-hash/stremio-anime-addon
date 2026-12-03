@@ -154,8 +154,14 @@ async function getUserProfile(cfg, type) {
       const item = h[kind];
       const id = item?.ids?.trakt;
       if (!id) continue;
-      if (!watchedById.has(id)) {
+      const existing = watchedById.get(id);
+      if (!existing) {
         watchedById.set(id, { [kind]: item, plays: 1, last_watched_at: h.watched_at });
+      } else {
+        existing.plays = (existing.plays || 1) + 1;
+        if (h.watched_at && (!existing.last_watched_at || h.watched_at > existing.last_watched_at)) {
+          existing.last_watched_at = h.watched_at;
+        }
       }
     }
     watched = [...watchedById.values()];
@@ -512,6 +518,8 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
         const item = entry[kind];
         const id = item?.ids?.trakt;
         if (!id || !item.ids?.imdb || seen.has(id)) continue;
+        const userRating = profile.ratingMap.get(id);
+        if (userRating !== undefined && userRating <= 6) continue; // Don't recommend disliked titles
         seen.add(id);
         const ts = Date.parse(entry.last_watched_at || entry.rated_at || entry.listed_at || "");
         const preview = toStremioPreview(item, type, "Watch It Again", imdbToKitsu);
