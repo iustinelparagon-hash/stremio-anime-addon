@@ -125,9 +125,11 @@ function toStremioPreview(item, type, reason) {
     posterShape: "poster",
     releaseInfo: item.year ? String(item.year) : undefined,
     genres: item.genres || [],
-    description: reason
-      ? `${reason}\n\n${item.overview || ""}`.trim()
-      : item.overview || "",
+    description: item.overview
+      ? reason
+        ? `${item.overview}\n\n${reason}`
+        : item.overview
+      : reason || "",
   };
 }
 

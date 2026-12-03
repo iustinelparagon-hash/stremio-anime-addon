@@ -1,6 +1,7 @@
 import { TtlCache } from "./cache.js";
 
 const fillerCache = new TtlCache(6 * 60 * 60 * 1000); // 6 hours
+const directoryCache = new TtlCache(24 * 60 * 60 * 1000); // 24 hours
 
 const SLUG_OVERRIDES = {
   "naruto shippuuden": "naruto-shippuden",
@@ -23,9 +24,15 @@ const SLUG_OVERRIDES = {
   "gintama": "gintama",
 };
 
-/**
- * Convert an anime title into an AnimeFillerList URL slug.
- */
+function normalizeTitle(title) {
+  return title
+    .toLowerCase()
+    .replace(/\(tv\)/g, "")
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
 function toSlug(title) {
   const normalized = title.trim().toLowerCase();
   if (SLUG_OVERRIDES[normalized]) {
@@ -35,6 +42,35 @@ function toSlug(title) {
     .replace(/['’]/g, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Fetch and cache the complete AnimeFillerList /shows directory (normalizedTitle -> slug).
+ */
+async function getShowDirectory() {
+  return directoryCache.getOrFetch("afl-directory", async () => {
+    const map = new Map();
+    try {
+      const res = await fetch("https://www.animefillerlist.com/shows", {
+        headers: { "User-Agent": "StremioAnimeAddon/1.0" },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return map;
+      const html = await res.text();
+      const linkRegex = /href="\/shows\/([a-z0-9-]+)"[^>]*>([^<]+)<\/a>/gi;
+      let m;
+      while ((m = linkRegex.exec(html)) !== null) {
+        const slug = m[1];
+        const name = m[2].trim();
+        if (slug && name) {
+          map.set(normalizeTitle(name), slug);
+        }
+      }
+    } catch {
+      // Ignore network errors and rely on direct slug fallback
+    }
+    return map;
+  });
 }
 
 /**
@@ -64,7 +100,6 @@ function parseFillerHtml(html) {
   const filler = new Set();
   const mixed = new Set();
 
-  // AnimeFillerList has blocks like: <div class="filler"><span class="Label">Filler Episodes:</span><span class="Episodes">...</span></div>
   const fillerMatch = html.match(/class="filler"[\s\S]*?class="Episodes"[^>]*>([\s\S]*?)<\/span>/i);
   if (fillerMatch) {
     const clean = fillerMatch[1].replace(/<[^>]+>/g, " ");
@@ -82,10 +117,24 @@ function parseFillerHtml(html) {
 
 /**
  * Fetch filler & mixed episode sets for a list of candidate titles.
- * Returns { filler: Set<number>, mixed: Set<number>, sourceUrl: string | null }.
+ * Matches against AnimeFillerList's full directory as well as direct slugs.
  */
 export async function getFillerMap(candidateTitles) {
-  const slugs = [...new Set(candidateTitles.filter(Boolean).map(toSlug).filter(Boolean))];
+  const cleanTitles = candidateTitles.filter(Boolean);
+  if (cleanTitles.length === 0) {
+    return { filler: new Set(), mixed: new Set(), sourceUrl: null };
+  }
+
+  const directory = await getShowDirectory();
+  const slugSet = new Set();
+  for (const t of cleanTitles) {
+    const dirSlug = directory.get(normalizeTitle(t));
+    if (dirSlug) slugSet.add(dirSlug);
+    const directSlug = toSlug(t);
+    if (directSlug) slugSet.add(directSlug);
+  }
+
+  const slugs = [...slugSet];
   if (slugs.length === 0) {
     return { filler: new Set(), mixed: new Set(), sourceUrl: null };
   }
