@@ -1,0 +1,10 @@
+{
+  "name": "stremio-anime-addon",
+  "version": "1.0.0",
+  "description": "Custom Stremio anime addon with Kitsu absolute episode numbering and AnimeFillerList filler tags.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  }
+}

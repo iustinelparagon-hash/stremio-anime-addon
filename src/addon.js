@@ -1,0 +1,94 @@
+import { getCatalog, getAnimeMeta } from "./kitsu.js";
+
+export const MANIFEST = {
+  id: "com.dando.anime.absolute",
+  version: "1.0.0",
+  name: "Anime Absolute + Filler",
+  description:
+    "Anime catalog and metadata with Kitsu absolute episode numbering (no broken seasons) and [FILLER] / [MIXED] tags.",
+  resources: ["catalog", "meta"],
+  types: ["anime"],
+  idPrefixes: ["kitsu:"],
+  catalogs: [
+    {
+      type: "anime",
+      id: "anime_popular",
+      name: "Anime Popular",
+      extra: [
+        { name: "search", isRequired: false },
+        { name: "skip", isRequired: false },
+      ],
+    },
+    {
+      type: "anime",
+      id: "anime_airing",
+      name: "Anime Airing",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+  ],
+};
+
+function parseExtraArgs(extraSegment) {
+  const params = new URLSearchParams(extraSegment || "");
+  return {
+    search: params.get("search") || "",
+    skip: Number(params.get("skip") || 0) || 0,
+  };
+}
+
+/**
+ * Platform-agnostic Stremio addon request router.
+ * Returns { status, headers, body }.
+ */
+export async function handleAddonRequest(pathname, origin) {
+  const jsonHeaders = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "*",
+    "Cache-Control": "public, max-age=300",
+  };
+
+  if (pathname === "/" || pathname === "/index.html") {
+    const manifestUrl = `${origin}/manifest.json`;
+    return {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Access-Control-Allow-Origin": "*",
+      },
+      body: `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>${MANIFEST.name}</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px;background:#0f1117;color:#e6e8ef;">
+  <h1>${MANIFEST.name}</h1>
+  <p>${MANIFEST.description}</p>
+  <p>Copy this URL into Stremio → <b>Addons</b> → <b>+ Add Addon</b>:</p>
+  <p><code style="display:block;padding:12px;background:#1b1f2a;border-radius:8px;word-break:break-all;">${manifestUrl}</code></p>
+</body>
+</html>`,
+    };
+  }
+
+  if (pathname === "/manifest.json") {
+    return { status: 200, headers: jsonHeaders, body: JSON.stringify(MANIFEST) };
+  }
+
+  const catalogMatch = pathname.match(/^\/catalog\/anime\/([^/]+?)(?:\/([^/]+))?\.json$/);
+  if (catalogMatch) {
+    const catalogId = catalogMatch[1];
+    const { search, skip } = parseExtraArgs(catalogMatch[2]);
+    const metas = await getCatalog({ catalogId, search, skip });
+    return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
+  }
+
+  const metaMatch = pathname.match(/^\/meta\/anime\/kitsu:(\d+)\.json$/);
+  if (metaMatch) {
+    const meta = await getAnimeMeta(metaMatch[1]);
+    if (!meta) {
+      return { status: 404, headers: jsonHeaders, body: JSON.stringify({ err: "Anime not found" }) };
+    }
+    return { status: 200, headers: jsonHeaders, body: JSON.stringify({ meta }) };
+  }
+
+  return { status: 404, headers: jsonHeaders, body: JSON.stringify({ err: "Not found" }) };
+}
