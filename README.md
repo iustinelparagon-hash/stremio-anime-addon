@@ -20,6 +20,13 @@ node src/server.js
    `http://127.0.0.1:7000/manifest.json`
 3. Make sure you also have a stream addon like **Torrentio** installed (with Kitsu support enabled).
 
+## Personalized Trakt Recommendations (Optional)
+
+Set these environment variables on Render (or locally) to enable fast-updating (5-minute cache) Netflix-style **Top Picks For You** and **Because You Watched** rows for Movies & Series:
+
+- `TRAKT_CLIENT_ID` — Create a free app at `https://trakt.tv/oauth/applications` (Redirect URI: `urn:ietf:wg:oauth:2.0:oob`) and copy the **Client ID**.
+- `TRAKT_USERNAME` — Your Trakt username (must have a public profile, or also set `TRAKT_ACCESS_TOKEN`).
+
 ## Note on Auto-Skip Intro / Outro
 
 Stremio's addon protocol does not allow addons to seek or skip video timestamps during playback. For auto-skipping anime OPs/EDs, pair this addon with **Stremio Enhanced + AniSkip** on desktop or **MPV** with an AniSkip script.

@@ -1,13 +1,17 @@
 import { getCatalog, getAnimeMeta } from "./kitsu.js";
+import { getPersonalizedCatalog } from "./trakt.js";
 
 export const MANIFEST = {
   id: "com.dando.anime.absolute",
-  version: "1.0.1",
+  version: "1.1.0",
   name: "Anime Absolute + Filler",
   description:
-    "Anime catalog and metadata with Kitsu absolute episode numbering (no broken seasons) and [FILLER] / [MIXED] tags.",
-  resources: ["catalog", "meta"],
-  types: ["anime"],
+    "Anime catalog/meta with Kitsu absolute episode numbering + [FILLER] tags, plus fast-updating Netflix-style Trakt recommendations.",
+  resources: [
+    "catalog",
+    { name: "meta", types: ["anime"], idPrefixes: ["animeabs:"] },
+  ],
+  types: ["anime", "movie", "series"],
   idPrefixes: ["animeabs:"],
   catalogs: [
     {
@@ -23,6 +27,30 @@ export const MANIFEST = {
       type: "anime",
       id: "anime_airing",
       name: "Anime Airing",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "movie",
+      id: "trakt_top_movies",
+      name: "Top Picks For You",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "trakt_top_series",
+      name: "Top Picks For You",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "movie",
+      id: "trakt_because_movies",
+      name: "Because You Watched",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "trakt_because_series",
+      name: "Because You Watched",
       extra: [{ name: "skip", isRequired: false }],
     },
   ],
@@ -73,11 +101,16 @@ export async function handleAddonRequest(pathname, origin) {
     return { status: 200, headers: jsonHeaders, body: JSON.stringify(MANIFEST) };
   }
 
-  const catalogMatch = pathname.match(/^\/catalog\/anime\/([^/]+?)(?:\/([^/]+))?\.json$/);
+  const catalogMatch = pathname.match(/^\/catalog\/(anime|movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
   if (catalogMatch) {
-    const catalogId = catalogMatch[1];
-    const { search, skip } = parseExtraArgs(catalogMatch[2]);
-    const metas = await getCatalog({ catalogId, search, skip });
+    const [, type, catalogId, extra] = catalogMatch;
+    const { search, skip } = parseExtraArgs(extra);
+    if (type === "anime") {
+      const metas = await getCatalog({ catalogId, search, skip });
+      return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
+    }
+    const mode = catalogId.includes("because") ? "because_you_watched" : "top_picks";
+    const metas = await getPersonalizedCatalog({ type, mode, skip });
     return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
   }
 
