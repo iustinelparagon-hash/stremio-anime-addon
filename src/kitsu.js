@@ -7,6 +7,12 @@ const KITSU_BASE = "https://kitsu.io/api/edge";
 const catalogCache = new TtlCache(15 * 60 * 1000); // 15 minutes
 const metaCache = new TtlCache(30 * 60 * 1000); // 30 minutes
 
+// Continuous long-running anime split across multiple Kitsu IDs
+const CHAINED_KITSU_SERIES = {
+  "4676": ["4676", "8203", "13658"], // Fairy Tail (1-175, 176-277, 278-328)
+  "818": ["818", "5971", "7253", "10083", "12553", "41079"], // Gintama (1-367)
+};
+
 const KITSU_HEADERS = {
   Accept: "application/vnd.api+json",
   "User-Agent": "StremioAnimeAddon/1.0",
@@ -150,7 +156,30 @@ export async function getAnimeMeta(kitsuId) {
     ];
 
     const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
-    const episodes = await fetchAllEpisodes(kitsuId);
+    const partIds = CHAINED_KITSU_SERIES[String(kitsuId)] || [String(kitsuId)];
+    const partEpisodes = await Promise.all(partIds.map((pid) => fetchAllEpisodes(pid)));
+
+    // Flatten chained parts into a sequential global episode list while keeping each part's kitsuId:epNum for streams
+    const episodes = [];
+    let globalOffset = 0;
+    for (let pIdx = 0; pIdx < partIds.length; pIdx++) {
+      const partId = partIds[pIdx];
+      const list = partEpisodes[pIdx]
+        .filter((ep) => ep.attributes?.number)
+        .sort((a, b) => a.attributes.number - b.attributes.number);
+      let maxInPart = 0;
+      for (const ep of list) {
+        const localEp = ep.attributes.number;
+        if (localEp > maxInPart) maxInPart = localEp;
+        episodes.push({
+          ...ep,
+          _streamId: `kitsu:${partId}:${localEp}`,
+          _globalEp: globalOffset + localEp,
+        });
+      }
+      globalOffset += maxInPart;
+    }
+
     const [fillerMap, cmeta] = await Promise.all([
       getFillerMap(candidateTitles),
       getCinemetaEnrichment(kitsuId, title, year, episodes.length),
@@ -173,7 +202,7 @@ export async function getAnimeMeta(kitsuId) {
 
     for (const ep of episodes) {
       const epAttrs = ep.attributes || {};
-      const epNum = epAttrs.number;
+      const epNum = ep._globalEp || epAttrs.number;
       if (!epNum || seenEpNumbers.has(epNum)) continue;
       seenEpNumbers.add(epNum);
 
@@ -200,7 +229,7 @@ export async function getAnimeMeta(kitsuId) {
       const seasonGroup = episodes.length > 100 ? Math.ceil(epNum / 100) : 1;
 
       videos.push({
-        id: `kitsu:${kitsuId}:${epNum}`,
+        id: ep._streamId || `kitsu:${kitsuId}:${epNum}`,
         title: `${prefix}${rawTitle}`,
         season: seasonGroup,
         episode: epNum,

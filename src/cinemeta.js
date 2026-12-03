@@ -38,6 +38,9 @@ export async function getKitsuToImdbMap() {
 const CONTINUOUS_ANIME_IMDB_OVERRIDES = new Set([
   "tt0434665", // Bleach (366 eps)
   "tt7441658", // Black Clover (170 eps)
+  "tt1528406", // Fairy Tail (328 eps across 3 Kitsu parts)
+  "tt0131179", // Detective Conan (1100+ eps)
+  "tt0988818", // Gintama (367 eps across 6 Kitsu parts)
 ]);
 
 export async function getImdbToKitsuMap() {
