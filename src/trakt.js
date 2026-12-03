@@ -1,8 +1,11 @@
 import { TtlCache } from "./cache.js";
 import { getImdbPosterUrl } from "./posters.js";
+import { getImdbToKitsuMap } from "./cinemeta.js";
+import { getCatalog as getKitsuCatalog } from "./kitsu.js";
 
 const TRAKT_BASE = "https://api.trakt.tv";
-const recoCache = new TtlCache(5 * 60 * 1000); // Fast 5-minute refresh
+const profileCache = new TtlCache(5 * 60 * 1000); // 5-minute refresh
+const recoCache = new TtlCache(5 * 60 * 1000);
 
 function getTraktConfig() {
   return {
@@ -33,21 +36,15 @@ async function traktGet(path, cfg) {
   return res.json();
 }
 
-/**
- * Compute recency weight (exponential decay with ~30-day half-life).
- */
 function recencyWeight(isoDate) {
   if (!isoDate) return 0.3;
   const ageDays = Math.max(0, (Date.now() - Date.parse(isoDate)) / (1000 * 60 * 60 * 24));
   return Math.exp(-ageDays / 45);
 }
 
-/**
- * Build a normalized genre affinity map from watched + rated items.
- */
-function buildGenreAffinity(watchedItems, ratingMap) {
+function buildGenreAffinity(entries, ratingMap) {
   const counts = new Map();
-  for (const entry of watchedItems) {
+  for (const entry of entries) {
     const item = entry.movie || entry.show;
     if (!item?.genres?.length) continue;
     const traktId = item.ids?.trakt;
@@ -55,7 +52,7 @@ function buildGenreAffinity(watchedItems, ratingMap) {
     if (rating !== undefined && rating <= 4) continue;
 
     const ratingBoost = rating ? rating / 5 : 1;
-    const weight = recencyWeight(entry.last_watched_at) * ratingBoost;
+    const weight = recencyWeight(entry.last_watched_at || entry.rated_at || entry.listed_at) * ratingBoost;
     for (const g of item.genres) {
       counts.set(g, (counts.get(g) || 0) + weight);
     }
@@ -69,104 +66,75 @@ function buildGenreAffinity(watchedItems, ratingMap) {
   return normalized;
 }
 
-/**
- * Select top weighted seed items from watched, ratings, and favorites.
- */
-function pickSeeds(watchedItems, ratingItems, favoriteItems, ratingMap, kind, limit = 8) {
-  const byTraktId = new Map();
-
-  for (const entry of watchedItems) {
-    const item = entry[kind];
-    const traktId = item?.ids?.trakt;
-    if (!traktId) continue;
-
-    const rating = ratingMap.get(traktId);
-    if (rating !== undefined && rating <= 5) continue;
-
-    const recency = recencyWeight(entry.last_watched_at);
-    const playBoost = Math.min(2.0, 1 + Math.log10(Math.max(1, entry.plays || 1)));
-    const ratingBoost = rating ? 0.5 + rating / 5 : 1.0;
-
-    byTraktId.set(traktId, {
-      item,
-      score: recency * playBoost * ratingBoost,
-    });
-  }
-
-  for (const entry of favoriteItems) {
-    const item = entry[kind];
-    const traktId = item?.ids?.trakt;
-    if (!traktId) continue;
-    const prev = byTraktId.get(traktId);
-    const score = Math.max(prev?.score || 0, 2.2 * recencyWeight(entry.listed_at));
-    byTraktId.set(traktId, { item, score });
-  }
-
-  for (const entry of ratingItems) {
-    const item = entry[kind];
-    const traktId = item?.ids?.trakt;
-    if (!traktId || (entry.rating || 0) <= 5) continue;
-    if (!byTraktId.has(traktId)) {
-      const score = (entry.rating / 5) * recencyWeight(entry.rated_at);
-      byTraktId.set(traktId, { item, score });
-    }
-  }
-
-  return [...byTraktId.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+function scoreByTaste(item, genreAffinity) {
+  const genres = item.genres || [];
+  let genreScore = 0;
+  for (const g of genres) genreScore += genreAffinity.get(g) || 0;
+  if (genres.length > 0) genreScore /= genres.length;
+  const qualityBoost = item.rating ? 0.7 + item.rating / 20 : 1.0;
+  return (0.4 + genreScore) * qualityBoost;
 }
 
-function toStremioPreview(item, type, reason) {
-  const imdbId = item.ids?.imdb;
+function toStremioPreview(item, type, reason, imdbToKitsu) {
+  const imdbId = item?.ids?.imdb;
   if (!imdbId) return null;
+
+  // Route any anime series through our animeabs: meta handler for filler tags + absolute eps
+  const kitsuId = type === "series" ? imdbToKitsu?.get(imdbId) : null;
+  const id = kitsuId ? `animeabs:${kitsuId}` : imdbId;
+
+  const overview = item.overview || "";
+  const description = overview
+    ? reason
+      ? `${overview}\n\n${reason}`
+      : overview
+    : reason || "";
+
   return {
-    id: imdbId,
+    id,
     type,
     name: item.title,
     poster: getImdbPosterUrl(imdbId),
     posterShape: "poster",
     releaseInfo: item.year ? String(item.year) : undefined,
     genres: item.genres || [],
-    description: item.overview
-      ? reason
-        ? `${item.overview}\n\n${reason}`
-        : item.overview
-      : reason || "",
+    description,
   };
 }
 
 /**
- * Generate Netflix-style personalized recommendations for 'movie' or 'series'.
+ * Load and cache the user's Trakt watched, ratings, favorites, and watchlist.
  */
-export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 0 }) {
-  const cfg = getTraktConfig();
-  if (!cfg.clientId || !cfg.username) {
-    return [];
-  }
-
+async function getUserProfile(cfg, type) {
   const kind = type === "movie" ? "movie" : "show";
   const plural = type === "movie" ? "movies" : "shows";
-  const cacheKey = `trakt:${cfg.username}:${type}:${mode}`;
+  const key = `profile:${cfg.username}:${plural}`;
 
-  const allRanked = await recoCache.getOrFetch(cacheKey, async () => {
-    const candidatesToTry = [cfg.username];
+  return profileCache.getOrFetch(key, async () => {
+    const slugs = [cfg.username];
     const hyphenSlug = cfg.username.replace(/_/g, "-");
-    if (hyphenSlug !== cfg.username) candidatesToTry.push(hyphenSlug);
+    if (hyphenSlug !== cfg.username) slugs.push(hyphenSlug);
 
+    let activeSlug = slugs[0];
     let watched = [];
     let ratings = [];
     let favorites = [];
+    let watchlist = [];
 
-    for (const slug of candidatesToTry) {
-      const userPath = encodeURIComponent(slug);
-      const [w, r, f] = await Promise.all([
-        traktGet(`/users/${userPath}/watched/${plural}?extended=full`, cfg).catch(() => []),
-        traktGet(`/users/${userPath}/ratings/${plural}?extended=full`, cfg).catch(() => []),
-        traktGet(`/users/${userPath}/favorites/${plural}?extended=full`, cfg).catch(() => []),
+    for (const slug of slugs) {
+      const u = encodeURIComponent(slug);
+      const [w, r, f, wl] = await Promise.all([
+        traktGet(`/users/${u}/watched/${plural}?extended=full`, cfg).catch(() => []),
+        traktGet(`/users/${u}/ratings/${plural}?extended=full`, cfg).catch(() => []),
+        traktGet(`/users/${u}/favorites/${plural}?extended=full`, cfg).catch(() => []),
+        traktGet(`/users/${u}/watchlist/${plural}?extended=full`, cfg).catch(() => []),
       ]);
-      if (w.length > 0 || r.length > 0 || f.length > 0) {
+      if (w.length > 0 || r.length > 0 || f.length > 0 || wl.length > 0) {
+        activeSlug = slug;
         watched = w;
         ratings = r;
         favorites = f;
+        watchlist = wl;
         break;
       }
     }
@@ -190,115 +158,311 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
       if (id) watchedIds.add(id);
     }
 
-    const combinedForGenre = [...watched, ...favorites, ...ratings];
-    const genreAffinity = buildGenreAffinity(combinedForGenre, ratingMap);
-    const seeds = pickSeeds(
+    const genreAffinity = buildGenreAffinity([...watched, ...favorites, ...ratings], ratingMap);
+
+    return {
+      activeSlug,
+      kind,
+      plural,
       watched,
       ratings,
       favorites,
+      watchlist,
+      watchedIds,
       ratingMap,
-      kind,
-      mode === "because_you_watched" ? 3 : 8
-    );
-    if (seeds.length === 0 && mode !== "trending_for_you") return [];
+      genreAffinity,
+    };
+  });
+}
 
-    // Fetch related items for each seed (plus trending for 'trending_for_you' mode) in parallel
-    const [relatedLists, trendingItems] = await Promise.all([
-      Promise.all(
-        seeds.map((s) =>
-          traktGet(`/${plural}/${s.item.ids.trakt}/related?extended=full&limit=20`, cfg)
-            .then((items) => ({ seed: s, items }))
-            .catch(() => ({ seed: s, items: [] }))
+function pickSeeds(profile, { lovedOnly = false, limit = 8 } = {}) {
+  const { watched, ratings, favorites, ratingMap, kind } = profile;
+  const byTraktId = new Map();
+
+  if (!lovedOnly) {
+    for (const entry of watched) {
+      const item = entry[kind];
+      const id = item?.ids?.trakt;
+      if (!id) continue;
+      const rating = ratingMap.get(id);
+      if (rating !== undefined && rating <= 5) continue;
+
+      const score =
+        recencyWeight(entry.last_watched_at) *
+        Math.min(2.0, 1 + Math.log10(Math.max(1, entry.plays || 1))) *
+        (rating ? 0.5 + rating / 5 : 1.0);
+      byTraktId.set(id, { item, score });
+    }
+  }
+
+  for (const entry of favorites) {
+    const item = entry[kind];
+    const id = item?.ids?.trakt;
+    if (!id) continue;
+    const prev = byTraktId.get(id);
+    const score = Math.max(prev?.score || 0, 2.4 * recencyWeight(entry.listed_at));
+    byTraktId.set(id, { item, score });
+  }
+
+  for (const entry of ratings) {
+    const item = entry[kind];
+    const id = item?.ids?.trakt;
+    const minRating = lovedOnly ? 8 : 6;
+    if (!id || (entry.rating || 0) < minRating) continue;
+    if (!byTraktId.has(id)) {
+      const score = (entry.rating / 5) * recencyWeight(entry.rated_at);
+      byTraktId.set(id, { item, score });
+    }
+  }
+
+  return [...byTraktId.values()].sort((a, b) => b.score - a.score).slice(0, limit);
+}
+
+async function buildRelatedRecommendations(cfg, profile, type, seeds, imdbToKitsu) {
+  if (seeds.length === 0) return [];
+  const { plural, watchedIds, genreAffinity } = profile;
+
+  const relatedLists = await Promise.all(
+    seeds.map((s) =>
+      traktGet(`/${plural}/${s.item.ids.trakt}/related?extended=full&limit=20`, cfg)
+        .then((items) => ({ seed: s, items }))
+        .catch(() => ({ seed: s, items: [] }))
+    )
+  );
+
+  const candidates = new Map();
+  for (const { seed, items } of relatedLists) {
+    items.forEach((cand, idx) => {
+      const id = cand.ids?.trakt;
+      if (!id || !cand.ids?.imdb || watchedIds.has(id)) return;
+      const rankScore = (1 - idx / 25) * seed.score;
+      const existing = candidates.get(id) || { item: cand, score: 0, matchedSeeds: [] };
+      existing.score += rankScore;
+      existing.matchedSeeds.push(seed.item.title);
+      candidates.set(id, existing);
+    });
+  }
+
+  const ranked = [];
+  for (const entry of candidates.values()) {
+    const consensusBoost = 1 + (entry.matchedSeeds.length - 1) * 0.45;
+    const taste = scoreByTaste(entry.item, genreAffinity);
+    const finalScore = entry.score * consensusBoost * taste;
+    const uniqueSeeds = [...new Set(entry.matchedSeeds)].slice(0, 2);
+    const preview = toStremioPreview(
+      entry.item,
+      type,
+      `Recommended based on: ${uniqueSeeds.join(" & ")}`,
+      imdbToKitsu
+    );
+    if (preview) ranked.push({ preview, finalScore });
+  }
+
+  ranked.sort((a, b) => b.finalScore - a.finalScore);
+  return ranked.map((r) => r.preview);
+}
+
+/**
+ * Unified Series search: combines Kitsu anime (as animeabs:) + Trakt series.
+ */
+export async function searchSeriesUnified(query, skip = 0) {
+  const cfg = getTraktConfig();
+  const [animeResults, imdbToKitsu, traktResults] = await Promise.all([
+    getKitsuCatalog({ catalogId: "anime_popular", search: query, skip }).catch(() => []),
+    getImdbToKitsuMap(),
+    cfg.clientId && skip === 0
+      ? traktGet(`/search/show?query=${encodeURIComponent(query)}&extended=full&limit=15`, cfg).catch(
+          () => []
         )
-      ),
-      mode === "trending_for_you"
-        ? traktGet(`/${plural}/trending?extended=full&limit=40`, cfg).catch(() => [])
-        : Promise.resolve([]),
+      : Promise.resolve([]),
+  ]);
+
+  const seenNames = new Set(animeResults.map((a) => a.name.toLowerCase()));
+  const merged = [...animeResults];
+
+  for (const entry of traktResults) {
+    const show = entry.show;
+    if (!show?.ids?.imdb) continue;
+    if (imdbToKitsu.has(show.ids.imdb)) continue; // Already handled by Kitsu animeabs:
+    if (seenNames.has(show.title.toLowerCase())) continue;
+    seenNames.add(show.title.toLowerCase());
+    const preview = toStremioPreview(show, "series", "", imdbToKitsu);
+    if (preview) merged.push(preview);
+  }
+
+  return merged.slice(0, 20);
+}
+
+/**
+ * Generate personalized Netflix-style catalogs for 'movie' or 'series'.
+ */
+export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 0 }) {
+  const cfg = getTraktConfig();
+  if (!cfg.clientId || !cfg.username) return [];
+
+  const cacheKey = `reco:${cfg.username}:${type}:${mode}`;
+  const allRanked = await recoCache.getOrFetch(cacheKey, async () => {
+    const [profile, imdbToKitsu] = await Promise.all([
+      getUserProfile(cfg, type),
+      type === "series" ? getImdbToKitsuMap() : Promise.resolve(null),
     ]);
 
-    if (mode === "trending_for_you") {
-      const rankedTrending = [];
-      for (const entry of trendingItems) {
+    const { kind, plural, watched, ratings, favorites, watchlist, watchedIds, genreAffinity } =
+      profile;
+
+    if (mode === "top_picks") {
+      return buildRelatedRecommendations(cfg, profile, type, pickSeeds(profile, { limit: 8 }), imdbToKitsu);
+    }
+
+    if (mode === "because_watched") {
+      return buildRelatedRecommendations(cfg, profile, type, pickSeeds(profile, { limit: 3 }), imdbToKitsu);
+    }
+
+    if (mode === "because_loved") {
+      return buildRelatedRecommendations(
+        cfg,
+        profile,
+        type,
+        pickSeeds(profile, { lovedOnly: true, limit: 4 }),
+        imdbToKitsu
+      );
+    }
+
+    if (mode === "watchlist") {
+      return watchlist
+        .map((w) => toStremioPreview(w[kind], type, "Saved in your Trakt Watchlist", imdbToKitsu))
+        .filter(Boolean);
+    }
+
+    if (mode === "trending") {
+      const items = await traktGet(`/${plural}/trending?extended=full&limit=40`, cfg).catch(() => []);
+      const ranked = [];
+      for (const entry of items) {
         const cand = entry[kind];
-        const id = cand?.ids?.trakt;
-        if (!id || !cand.ids?.imdb || watchedIds.has(id)) continue;
-
-        const genres = cand.genres || [];
-        let genreScore = 0;
-        for (const g of genres) genreScore += genreAffinity.get(g) || 0;
-        if (genres.length > 0) genreScore /= genres.length;
-
-        const qualityBoost = cand.rating ? 0.7 + cand.rating / 20 : 1.0;
+        if (!cand?.ids?.imdb || watchedIds.has(cand.ids.trakt)) continue;
         const watchersBoost = 1 + Math.log10(Math.max(1, entry.watchers || 1)) * 0.25;
-        const finalScore = (0.4 + genreScore) * qualityBoost * watchersBoost;
-
+        const finalScore = scoreByTaste(cand, genreAffinity) * watchersBoost;
         const preview = toStremioPreview(
           cand,
           type,
-          `Trending now (${entry.watchers || 0} watching) — matches your taste`
+          `Trending now (${entry.watchers || 0} watching)`,
+          imdbToKitsu
         );
-        if (preview) rankedTrending.push({ preview, finalScore });
+        if (preview) ranked.push({ preview, finalScore });
       }
-      rankedTrending.sort((a, b) => b.finalScore - a.finalScore);
-      return rankedTrending.map((r) => r.preview);
+      ranked.sort((a, b) => b.finalScore - a.finalScore);
+      return ranked.map((r) => r.preview);
     }
 
-    const candidates = new Map();
-    for (const { seed, items } of relatedLists) {
-      items.forEach((cand, idx) => {
-        const id = cand.ids?.trakt;
-        if (!id || !cand.ids?.imdb || watchedIds.has(id)) return;
-
-        // Rank bonus from Trakt's similarity order + seed strength
-        const rankScore = (1 - idx / 25) * seed.score;
-        const existing = candidates.get(id) || {
-          item: cand,
-          score: 0,
-          matchedSeeds: [],
-        };
-        existing.score += rankScore;
-        existing.matchedSeeds.push(seed.item.title);
-        candidates.set(id, existing);
-      });
+    if (mode === "new_releases") {
+      const minYear = new Date().getFullYear() - 1;
+      const items = await traktGet(
+        `/${plural}/popular?years=${minYear}-${minYear + 1}&extended=full&limit=40`,
+        cfg
+      ).catch(() => []);
+      const ranked = [];
+      for (const cand of items) {
+        if (!cand?.ids?.imdb || watchedIds.has(cand.ids.trakt)) continue;
+        const finalScore = scoreByTaste(cand, genreAffinity);
+        const preview = toStremioPreview(cand, type, `New Release (${cand.year || minYear})`, imdbToKitsu);
+        if (preview) ranked.push({ preview, finalScore });
+      }
+      ranked.sort((a, b) => b.finalScore - a.finalScore);
+      return ranked.map((r) => r.preview);
     }
 
-    // Apply genre affinity + multi-seed consensus + Trakt rating quality boost
-    const ranked = [];
-    for (const entry of candidates.values()) {
-      const genres = entry.item.genres || [];
-      let genreScore = 0;
-      for (const g of genres) {
-        genreScore += genreAffinity.get(g) || 0;
+    if (mode === "micro_genre_1" || mode === "micro_genre_2") {
+      const genresParam =
+        mode === "micro_genre_1" ? "thriller,mystery,crime" : "horror,science-fiction,fantasy";
+      const label =
+        mode === "micro_genre_1" ? "Psychological & Dark Thrillers" : "Horror & Supernatural";
+      const items = await traktGet(
+        `/${plural}/popular?genres=${genresParam}&extended=full&limit=40`,
+        cfg
+      ).catch(() => []);
+      const ranked = [];
+      for (const cand of items) {
+        if (!cand?.ids?.imdb || watchedIds.has(cand.ids.trakt)) continue;
+        const finalScore = scoreByTaste(cand, genreAffinity);
+        const preview = toStremioPreview(cand, type, label, imdbToKitsu);
+        if (preview) ranked.push({ preview, finalScore });
       }
-      if (genres.length > 0) genreScore /= genres.length;
-
-      const consensusBoost = 1 + (entry.matchedSeeds.length - 1) * 0.45;
-      const qualityBoost = entry.item.rating ? 0.7 + entry.item.rating / 20 : 1.0;
-
-      let modeMultiplier = 1.0;
-      if (mode === "hidden_gems") {
-        // Favor high-rated titles with fewer total votes (less mainstream)
-        const votes = entry.item.votes || 1000;
-        if ((entry.item.rating || 0) < 7.2) modeMultiplier *= 0.4;
-        modeMultiplier *= 1 / (1 + Math.log10(Math.max(100, votes)) * 0.35);
-      }
-
-      const finalScore =
-        entry.score * consensusBoost * (1 + genreScore * 0.6) * qualityBoost * modeMultiplier;
-
-      const uniqueSeeds = [...new Set(entry.matchedSeeds)].slice(0, 2);
-      const reason =
-        mode === "hidden_gems"
-          ? `Hidden Gem (${(entry.item.rating || 0).toFixed(1)}★) — similar to ${uniqueSeeds.join(" & ")}`
-          : `Because you watched: ${uniqueSeeds.join(" & ")}`;
-      const preview = toStremioPreview(entry.item, type, reason);
-      if (preview) {
-        ranked.push({ preview, finalScore });
-      }
+      ranked.sort((a, b) => b.finalScore - a.finalScore);
+      return ranked.map((r) => r.preview);
     }
 
-    ranked.sort((a, b) => b.finalScore - a.finalScore);
-    return ranked.map((r) => r.preview);
+    if (mode === "favorite_creators") {
+      const topSeeds = pickSeeds(profile, { lovedOnly: true, limit: 2 });
+      if (topSeeds.length === 0) return [];
+      const peopleLists = await Promise.all(
+        topSeeds.map((s) =>
+          traktGet(`/${plural}/${s.item.ids.trakt}/people`, cfg)
+            .then((p) => ({ seedTitle: s.item.title, people: p }))
+            .catch(() => ({ seedTitle: s.item.title, people: {} }))
+        )
+      );
+
+      const creators = [];
+      for (const { seedTitle, people } of peopleLists) {
+        const director = people.crew?.directing?.[0]?.person;
+        const lead = people.cast?.[0]?.person;
+        if (director?.ids?.slug) creators.push({ person: director, seedTitle });
+        if (lead?.ids?.slug) creators.push({ person: lead, seedTitle });
+      }
+
+      const creditLists = await Promise.all(
+        creators.slice(0, 4).map((c) =>
+          traktGet(`/people/${c.person.ids.slug}/${plural}?extended=full`, cfg)
+            .then((res) => ({ creator: c, res }))
+            .catch(() => ({ creator: c, res: {} }))
+        )
+      );
+
+      const seen = new Set();
+      const ranked = [];
+      for (const { creator, res } of creditLists) {
+        const credits = [...(res.crew?.directing || []), ...(res.cast || [])];
+        for (const c of credits) {
+          const cand = c[kind];
+          const id = cand?.ids?.trakt;
+          if (!id || !cand.ids?.imdb || watchedIds.has(id) || seen.has(id)) continue;
+          seen.add(id);
+          const finalScore = scoreByTaste(cand, genreAffinity);
+          const preview = toStremioPreview(
+            cand,
+            type,
+            `From ${creator.person.name} (${creator.seedTitle})`,
+            imdbToKitsu
+          );
+          if (preview) ranked.push({ preview, finalScore });
+        }
+      }
+      ranked.sort((a, b) => b.finalScore - a.finalScore);
+      return ranked.map((r) => r.preview);
+    }
+
+    if (mode === "watch_it_again") {
+      const sixMonthsAgo = Date.now() - 180 * 24 * 60 * 60 * 1000;
+      const pool = [...favorites, ...ratings, ...watched];
+      const seen = new Set();
+      const older = [];
+      const fallback = [];
+
+      for (const entry of pool) {
+        const item = entry[kind];
+        const id = item?.ids?.trakt;
+        if (!id || !item.ids?.imdb || seen.has(id)) continue;
+        seen.add(id);
+        const ts = Date.parse(entry.last_watched_at || entry.rated_at || entry.listed_at || "");
+        const preview = toStremioPreview(item, type, "Watch It Again", imdbToKitsu);
+        if (!preview) continue;
+        if (ts && ts < sixMonthsAgo) older.push(preview);
+        else fallback.push(preview);
+      }
+      return older.length > 0 ? older : fallback.reverse();
+    }
+
+    return [];
   });
 
   return allRanked.slice(skip, skip + 20);

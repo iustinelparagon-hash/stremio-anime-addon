@@ -28,6 +28,20 @@ export async function getKitsuToImdbMap() {
   });
 }
 
+export async function getImdbToKitsuMap() {
+  return animeListCache.getOrFetch("fribb-reverse-map", async () => {
+    const forward = await getKitsuToImdbMap();
+    const reverse = new Map();
+    for (const [kitsuId, imdbId] of forward.entries()) {
+      // Keep the lowest Kitsu ID (main series, e.g. Naruto=11, One Piece=12)
+      if (!reverse.has(imdbId) || Number(kitsuId) < Number(reverse.get(imdbId))) {
+        reverse.set(imdbId, kitsuId);
+      }
+    }
+    return reverse;
+  });
+}
+
 async function resolveImdbId(kitsuId, title, year) {
   const map = await getKitsuToImdbMap();
   const mapped = map.get(String(kitsuId));

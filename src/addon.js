@@ -1,83 +1,176 @@
-import { getCatalog, getAnimeMeta } from "./kitsu.js";
-import { getPersonalizedCatalog } from "./trakt.js";
+import { getAnimeMeta } from "./kitsu.js";
+import { getPersonalizedCatalog, searchSeriesUnified } from "./trakt.js";
 
 export const MANIFEST = {
   id: "com.dando.anime.absolute",
-  version: "1.2.0",
-  name: "Anime Absolute + Filler",
+  version: "2.0.0",
+  name: "Netflix Feed + Anime Filler",
   description:
-    "Anime catalog/meta with Kitsu absolute episode numbering + [FILLER] tags, plus fast-updating Netflix-style Trakt recommendations.",
+    "Netflix-ordered Trakt recommendations for Movies & Series, unified Series/Anime search, [FILLER] tags, and 100-episode anime grouping.",
   resources: [
     "catalog",
-    { name: "meta", types: ["anime"], idPrefixes: ["animeabs:"] },
+    { name: "meta", types: ["series"], idPrefixes: ["animeabs:"] },
   ],
-  types: ["anime", "movie", "series"],
+  types: ["movie", "series"],
   idPrefixes: ["animeabs:"],
   catalogs: [
+    // 2. Top Picks for You (Series also handles unified Series + Anime search)
     {
-      type: "anime",
-      id: "anime_popular",
-      name: "Anime Popular",
+      type: "movie",
+      id: "top_picks_movies",
+      name: "Top Picks for You",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "top_picks_series",
+      name: "Top Picks for You",
       extra: [
         { name: "search", isRequired: false },
         { name: "skip", isRequired: false },
       ],
     },
-    {
-      type: "anime",
-      id: "anime_airing",
-      name: "Anime Airing",
-      extra: [{ name: "skip", isRequired: false }],
-    },
+    // 3. Trending Now
     {
       type: "movie",
-      id: "trakt_top_movies",
-      name: "Top Picks For You",
+      id: "trending_movies",
+      name: "Trending Now",
       extra: [{ name: "skip", isRequired: false }],
     },
     {
       type: "series",
-      id: "trakt_top_series",
-      name: "Top Picks For You",
+      id: "trending_series",
+      name: "Trending Now",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    // 4. My List
+    {
+      type: "movie",
+      id: "my_list_movies",
+      name: "My List",
       extra: [{ name: "skip", isRequired: false }],
     },
     {
+      type: "series",
+      id: "my_list_series",
+      name: "My List",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    // 5. Because You Watched
+    {
       type: "movie",
-      id: "trakt_because_movies",
+      id: "because_watched_movies",
       name: "Because You Watched",
       extra: [{ name: "skip", isRequired: false }],
     },
     {
       type: "series",
-      id: "trakt_because_series",
+      id: "because_watched_series",
       name: "Because You Watched",
       extra: [{ name: "skip", isRequired: false }],
     },
+    // 6. New Releases
     {
       type: "movie",
-      id: "trakt_trending_movies",
-      name: "Trending For You",
+      id: "new_releases_movies",
+      name: "New Releases",
       extra: [{ name: "skip", isRequired: false }],
     },
     {
       type: "series",
-      id: "trakt_trending_series",
-      name: "Trending For You",
+      id: "new_releases_series",
+      name: "New Releases",
       extra: [{ name: "skip", isRequired: false }],
     },
+    // 7. Micro-Genre 1
     {
       type: "movie",
-      id: "trakt_gems_movies",
-      name: "Hidden Gems For You",
+      id: "micro_1_movies",
+      name: "Psychological & Dark Thrillers",
       extra: [{ name: "skip", isRequired: false }],
     },
     {
       type: "series",
-      id: "trakt_gems_series",
-      name: "Hidden Gems For You",
+      id: "micro_1_series",
+      name: "Psychological & Dark Thrillers",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    // 8. Because You Loved
+    {
+      type: "movie",
+      id: "because_loved_movies",
+      name: "Because You Loved",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "because_loved_series",
+      name: "Because You Loved",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    // 9. Micro-Genre 2
+    {
+      type: "movie",
+      id: "micro_2_movies",
+      name: "Horror & Supernatural",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "micro_2_series",
+      name: "Horror & Supernatural",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    // 10. From Your Favorite Creators
+    {
+      type: "movie",
+      id: "creators_movies",
+      name: "From Your Favorite Creators",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "creators_series",
+      name: "From Your Favorite Creators",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    // 11. Watch It Again
+    {
+      type: "movie",
+      id: "watch_again_movies",
+      name: "Watch It Again",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "watch_again_series",
+      name: "Watch It Again",
       extra: [{ name: "skip", isRequired: false }],
     },
   ],
+};
+
+const CATALOG_MODE_MAP = {
+  top_picks_movies: "top_picks",
+  top_picks_series: "top_picks",
+  trending_movies: "trending",
+  trending_series: "trending",
+  my_list_movies: "watchlist",
+  my_list_series: "watchlist",
+  because_watched_movies: "because_watched",
+  because_watched_series: "because_watched",
+  new_releases_movies: "new_releases",
+  new_releases_series: "new_releases",
+  micro_1_movies: "micro_genre_1",
+  micro_1_series: "micro_genre_1",
+  because_loved_movies: "because_loved",
+  because_loved_series: "because_loved",
+  micro_2_movies: "micro_genre_2",
+  micro_2_series: "micro_genre_2",
+  creators_movies: "favorite_creators",
+  creators_series: "favorite_creators",
+  watch_again_movies: "watch_it_again",
+  watch_again_series: "watch_it_again",
 };
 
 function parseExtraArgs(extraSegment) {
@@ -128,32 +221,6 @@ export async function handleAddonRequest(pathname, origin) {
   if (pathname === "/health") {
     const cid = (process.env.TRAKT_CLIENT_ID || "").trim();
     const user = (process.env.TRAKT_USERNAME || "").trim();
-    let traktDiag = null;
-    if (cid && user) {
-      try {
-        const hdrs = {
-          "Content-Type": "application/json",
-          "trakt-api-version": "2",
-          "trakt-api-key": cid,
-          "User-Agent": "StremioPersonalReco/1.0",
-        };
-        const u = encodeURIComponent(user.replace(/^@/, "").replace(/_/g, "-"));
-        const [rStats, rHist, rRat, rFav] = await Promise.all([
-          fetch(`https://api.trakt.tv/users/${u}/stats`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
-          fetch(`https://api.trakt.tv/users/${u}/history/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
-          fetch(`https://api.trakt.tv/users/${u}/ratings/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
-          fetch(`https://api.trakt.tv/users/${u}/favorites/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
-        ]);
-        traktDiag = {
-          stats: { s: rStats.status, b: (await rStats.text()).slice(0, 160) },
-          hist: { s: rHist.status, b: (await rHist.text()).slice(0, 100) },
-          rat: { s: rRat.status, b: (await rRat.text()).slice(0, 100) },
-          fav: { s: rFav.status, b: (await rFav.text()).slice(0, 100) },
-        };
-      } catch (e) {
-        traktDiag = { error: e.message };
-      }
-    }
     return {
       status: 200,
       headers: jsonHeaders,
@@ -161,31 +228,25 @@ export async function handleAddonRequest(pathname, origin) {
         ok: true,
         version: MANIFEST.version,
         hasTraktClientId: Boolean(cid),
-        traktClientIdLen: cid.length,
         hasTraktUsername: Boolean(user),
-        traktUsername: user || null,
-        traktDiag,
       }),
     };
   }
 
-  const catalogMatch = pathname.match(/^\/catalog\/(anime|movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
+  const catalogMatch = pathname.match(/^\/catalog\/(movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
   if (catalogMatch) {
     const [, type, catalogId, extra] = catalogMatch;
     const { search, skip } = parseExtraArgs(extra);
-    if (type === "anime") {
-      const metas = await getCatalog({ catalogId, search, skip });
+    if (search && type === "series") {
+      const metas = await searchSeriesUnified(search, skip);
       return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
     }
-    let mode = "top_picks";
-    if (catalogId.includes("because")) mode = "because_you_watched";
-    else if (catalogId.includes("trending")) mode = "trending_for_you";
-    else if (catalogId.includes("gems")) mode = "hidden_gems";
+    const mode = CATALOG_MODE_MAP[catalogId] || "top_picks";
     const metas = await getPersonalizedCatalog({ type, mode, skip });
     return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
   }
 
-  const metaMatch = pathname.match(/^\/meta\/anime\/(?:animeabs|kitsu):(\d+)\.json$/);
+  const metaMatch = pathname.match(/^\/meta\/(?:series|anime)\/(?:animeabs|kitsu):(\d+)\.json$/);
   if (metaMatch) {
     const meta = await getAnimeMeta(metaMatch[1]);
     if (!meta) {

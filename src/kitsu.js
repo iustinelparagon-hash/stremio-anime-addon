@@ -41,7 +41,7 @@ function toMetaPreview(item, imdbMap) {
     attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original;
   return {
     id: `animeabs:${item.id}`,
-    type: "anime",
+    type: "series",
     name: pickTitle(attrs),
     poster: getImdbPosterUrl(imdbId) || kitsuPoster,
     posterShape: "poster",
@@ -202,7 +202,7 @@ export async function getAnimeMeta(kitsuId) {
 
     return {
       id: `animeabs:${kitsuId}`,
-      type: "anime",
+      type: "series",
       name: title,
       logo: cmeta.logo,
       poster:
