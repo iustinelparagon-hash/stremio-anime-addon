@@ -125,6 +125,23 @@ export async function handleAddonRequest(pathname, origin) {
     return { status: 200, headers: jsonHeaders, body: JSON.stringify(MANIFEST) };
   }
 
+  if (pathname === "/health") {
+    const cid = (process.env.TRAKT_CLIENT_ID || "").trim();
+    const user = (process.env.TRAKT_USERNAME || "").trim();
+    return {
+      status: 200,
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        ok: true,
+        version: MANIFEST.version,
+        hasTraktClientId: Boolean(cid),
+        traktClientIdLen: cid.length,
+        hasTraktUsername: Boolean(user),
+        traktUsername: user || null,
+      }),
+    };
+  }
+
   const catalogMatch = pathname.match(/^\/catalog\/(anime|movie|series)\/([^/]+?)(?:\/([^/]+))?\.json$/);
   if (catalogMatch) {
     const [, type, catalogId, extra] = catalogMatch;
