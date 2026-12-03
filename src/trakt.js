@@ -6,7 +6,7 @@ const recoCache = new TtlCache(5 * 60 * 1000); // Fast 5-minute refresh
 function getTraktConfig() {
   return {
     clientId: (process.env.TRAKT_CLIENT_ID || "").trim(),
-    username: (process.env.TRAKT_USERNAME || "").trim(),
+    username: (process.env.TRAKT_USERNAME || "").trim().replace(/^@/, ""),
     accessToken: (process.env.TRAKT_ACCESS_TOKEN || "").trim(),
   };
 }
@@ -145,12 +145,28 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
   const cacheKey = `trakt:${cfg.username}:${type}:${mode}`;
 
   const allRanked = await recoCache.getOrFetch(cacheKey, async () => {
-    const userPath = encodeURIComponent(cfg.username);
-    const [watched, ratings, favorites] = await Promise.all([
-      traktGet(`/users/${userPath}/watched/${plural}?extended=full`, cfg).catch(() => []),
-      traktGet(`/users/${userPath}/ratings/${plural}?extended=full`, cfg).catch(() => []),
-      traktGet(`/users/${userPath}/favorites/${plural}?extended=full`, cfg).catch(() => []),
-    ]);
+    const candidatesToTry = [cfg.username];
+    const hyphenSlug = cfg.username.replace(/_/g, "-");
+    if (hyphenSlug !== cfg.username) candidatesToTry.push(hyphenSlug);
+
+    let watched = [];
+    let ratings = [];
+    let favorites = [];
+
+    for (const slug of candidatesToTry) {
+      const userPath = encodeURIComponent(slug);
+      const [w, r, f] = await Promise.all([
+        traktGet(`/users/${userPath}/watched/${plural}?extended=full`, cfg).catch(() => []),
+        traktGet(`/users/${userPath}/ratings/${plural}?extended=full`, cfg).catch(() => []),
+        traktGet(`/users/${userPath}/favorites/${plural}?extended=full`, cfg).catch(() => []),
+      ]);
+      if (w.length > 0 || r.length > 0 || f.length > 0) {
+        watched = w;
+        ratings = r;
+        favorites = f;
+        break;
+      }
+    }
 
     const watchedIds = new Set();
     for (const w of watched) {

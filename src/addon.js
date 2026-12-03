@@ -137,7 +137,7 @@ export async function handleAddonRequest(pathname, origin) {
           "trakt-api-key": cid,
           "User-Agent": "StremioPersonalReco/1.0",
         };
-        const u = encodeURIComponent(user);
+        const u = encodeURIComponent(user.replace(/^@/, "").replace(/_/g, "-"));
         const [rStats, rHist, rRat, rFav] = await Promise.all([
           fetch(`https://api.trakt.tv/users/${u}/stats`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
           fetch(`https://api.trakt.tv/users/${u}/history/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
