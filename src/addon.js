@@ -131,20 +131,25 @@ export async function handleAddonRequest(pathname, origin) {
     let traktDiag = null;
     if (cid && user) {
       try {
-        const res = await fetch(
-          `https://api.trakt.tv/users/${encodeURIComponent(user)}/watched/movies`,
-          {
-            headers: {
-              "Content-Type": "application/json",
-              "trakt-api-version": "2",
-              "trakt-api-key": cid,
-              "User-Agent": "StremioPersonalReco/1.0",
-            },
-            signal: AbortSignal.timeout(5000),
-          }
-        );
-        const txt = await res.text();
-        traktDiag = { status: res.status, bodyPreview: txt.slice(0, 120) };
+        const hdrs = {
+          "Content-Type": "application/json",
+          "trakt-api-version": "2",
+          "trakt-api-key": cid,
+          "User-Agent": "StremioPersonalReco/1.0",
+        };
+        const u = encodeURIComponent(user);
+        const [rStats, rHist, rRat, rFav] = await Promise.all([
+          fetch(`https://api.trakt.tv/users/${u}/stats`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
+          fetch(`https://api.trakt.tv/users/${u}/history/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
+          fetch(`https://api.trakt.tv/users/${u}/ratings/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
+          fetch(`https://api.trakt.tv/users/${u}/favorites/movies?limit=3`, { headers: hdrs, signal: AbortSignal.timeout(5000) }),
+        ]);
+        traktDiag = {
+          stats: { s: rStats.status, b: (await rStats.text()).slice(0, 160) },
+          hist: { s: rHist.status, b: (await rHist.text()).slice(0, 100) },
+          rat: { s: rRat.status, b: (await rRat.text()).slice(0, 100) },
+          fav: { s: rFav.status, b: (await rFav.text()).slice(0, 100) },
+        };
       } catch (e) {
         traktDiag = { error: e.message };
       }
