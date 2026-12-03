@@ -34,6 +34,12 @@ export async function getKitsuToImdbMap() {
   });
 }
 
+// Long-running continuous anime with filler lists that also have later sequel cours on the same IMDb ID
+const CONTINUOUS_ANIME_IMDB_OVERRIDES = new Set([
+  "tt0434665", // Bleach (366 eps)
+  "tt7441658", // Black Clover (170 eps)
+]);
+
 export async function getImdbToKitsuMap() {
   return animeListCache.getOrFetch("fribb-reverse-map", async () => {
     const reverse = new Map();
@@ -43,23 +49,31 @@ export async function getImdbToKitsuMap() {
       });
       if (!res.ok) return reverse;
       const list = await res.json();
+      const grouped = new Map();
       for (const entry of list) {
         if (!entry.kitsu_id) continue;
         const kitsuId = String(entry.kitsu_id);
         const isTv = String(entry.type || "").toUpperCase() === "TV";
         for (const imdbId of extractImdbIds(entry.imdb_id)) {
-          const prev = reverse.get(imdbId);
+          const bucket = grouped.get(imdbId) || { tvCount: 0, best: null };
+          if (isTv) bucket.tvCount += 1;
+          const prev = bucket.best;
           if (
             !prev ||
             (isTv && !prev.isTv) ||
             (isTv === prev.isTv && Number(kitsuId) < Number(prev.kitsuId))
           ) {
-            reverse.set(imdbId, { kitsuId, isTv });
+            bucket.best = { kitsuId, isTv };
           }
+          grouped.set(imdbId, bucket);
         }
       }
-      for (const [imdbId, val] of reverse.entries()) {
-        reverse.set(imdbId, val.kitsuId);
+      // Only map to animeabs: when an IMDb ID represents a single continuous TV series
+      // (or a known long-runner override). Multi-season split anime like AoT stay on Cinemeta tt...
+      for (const [imdbId, bucket] of grouped.entries()) {
+        if (bucket.best && (bucket.tvCount <= 1 || CONTINUOUS_ANIME_IMDB_OVERRIDES.has(imdbId))) {
+          reverse.set(imdbId, bucket.best.kitsuId);
+        }
       }
     } catch {
       // Ignore
