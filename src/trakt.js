@@ -1,6 +1,6 @@
 import { TtlCache } from "./cache.js";
 import { getImdbPosterUrl, getImdbBackgroundUrl, getImdbLogoUrl } from "./posters.js";
-import { getImdbToKitsuMap } from "./cinemeta.js";
+import { getImdbToKitsuMap, getKitsuToImdbMap } from "./cinemeta.js";
 import { getCatalog as getKitsuCatalog } from "./kitsu.js";
 
 const TRAKT_BASE = "https://api.trakt.tv";
@@ -295,9 +295,10 @@ function titleMatchScore(title, query) {
  */
 export async function searchSeriesUnified(query, skip = 0) {
   const cfg = getTraktConfig();
-  const [animeResults, imdbToKitsu, traktResults] = await Promise.all([
+  const [animeResults, imdbToKitsu, kitsuToImdb, traktResults] = await Promise.all([
     getKitsuCatalog({ catalogId: "anime_popular", search: query, skip }).catch(() => []),
     getImdbToKitsuMap(),
+    getKitsuToImdbMap(),
     cfg.clientId && skip === 0
       ? traktGet(`/search/show?query=${encodeURIComponent(query)}&extended=full&limit=15`, cfg).catch(
           () => []
@@ -307,6 +308,7 @@ export async function searchSeriesUnified(query, skip = 0) {
 
   const traktPreviews = [];
   const seenNames = new Set();
+  const seenImdb = new Set();
 
   for (const entry of traktResults) {
     const show = entry.show;
@@ -315,11 +317,18 @@ export async function searchSeriesUnified(query, skip = 0) {
     const key = show.title.toLowerCase();
     if (seenNames.has(key)) continue;
     seenNames.add(key);
+    seenImdb.add(show.ids.imdb);
     const preview = toStremioPreview(show, "series", "", imdbToKitsu);
     if (preview) traktPreviews.push(preview);
   }
 
   const filteredAnime = animeResults.filter((a) => {
+    const kitsuId = a.id.replace("animeabs:", "");
+    const imdbId = kitsuToImdb.get(kitsuId);
+    if (imdbId) {
+      if (seenImdb.has(imdbId)) return false;
+      seenImdb.add(imdbId);
+    }
     const key = a.name.toLowerCase();
     if (seenNames.has(key)) return false;
     seenNames.add(key);
