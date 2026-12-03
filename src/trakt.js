@@ -149,14 +149,46 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
     const seeds = pickSeeds(watched, ratingMap, kind, mode === "because_you_watched" ? 3 : 8);
     if (seeds.length === 0) return [];
 
-    // Fetch related items for each seed in parallel
-    const relatedLists = await Promise.all(
-      seeds.map((s) =>
-        traktGet(`/${plural}/${s.item.ids.trakt}/related?extended=full&limit=20`, cfg)
-          .then((items) => ({ seed: s, items }))
-          .catch(() => ({ seed: s, items: [] }))
-      )
-    );
+    // Fetch related items for each seed (plus trending for 'trending_for_you' mode) in parallel
+    const [relatedLists, trendingItems] = await Promise.all([
+      Promise.all(
+        seeds.map((s) =>
+          traktGet(`/${plural}/${s.item.ids.trakt}/related?extended=full&limit=20`, cfg)
+            .then((items) => ({ seed: s, items }))
+            .catch(() => ({ seed: s, items: [] }))
+        )
+      ),
+      mode === "trending_for_you"
+        ? traktGet(`/${plural}/trending?extended=full&limit=40`, cfg).catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    if (mode === "trending_for_you") {
+      const rankedTrending = [];
+      for (const entry of trendingItems) {
+        const cand = entry[kind];
+        const id = cand?.ids?.trakt;
+        if (!id || !cand.ids?.imdb || watchedIds.has(id)) continue;
+
+        const genres = cand.genres || [];
+        let genreScore = 0;
+        for (const g of genres) genreScore += genreAffinity.get(g) || 0;
+        if (genres.length > 0) genreScore /= genres.length;
+
+        const qualityBoost = cand.rating ? 0.7 + cand.rating / 20 : 1.0;
+        const watchersBoost = 1 + Math.log10(Math.max(1, entry.watchers || 1)) * 0.25;
+        const finalScore = (0.4 + genreScore) * qualityBoost * watchersBoost;
+
+        const preview = toStremioPreview(
+          cand,
+          type,
+          `Trending now (${entry.watchers || 0} watching) — matches your taste`
+        );
+        if (preview) rankedTrending.push({ preview, finalScore });
+      }
+      rankedTrending.sort((a, b) => b.finalScore - a.finalScore);
+      return rankedTrending.map((r) => r.preview);
+    }
 
     const candidates = new Map();
     for (const { seed, items } of relatedLists) {
@@ -189,10 +221,23 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
 
       const consensusBoost = 1 + (entry.matchedSeeds.length - 1) * 0.45;
       const qualityBoost = entry.item.rating ? 0.7 + entry.item.rating / 20 : 1.0;
-      const finalScore = entry.score * consensusBoost * (1 + genreScore * 0.6) * qualityBoost;
+
+      let modeMultiplier = 1.0;
+      if (mode === "hidden_gems") {
+        // Favor high-rated titles with fewer total votes (less mainstream)
+        const votes = entry.item.votes || 1000;
+        if ((entry.item.rating || 0) < 7.2) modeMultiplier *= 0.4;
+        modeMultiplier *= 1 / (1 + Math.log10(Math.max(100, votes)) * 0.35);
+      }
+
+      const finalScore =
+        entry.score * consensusBoost * (1 + genreScore * 0.6) * qualityBoost * modeMultiplier;
 
       const uniqueSeeds = [...new Set(entry.matchedSeeds)].slice(0, 2);
-      const reason = `Because you watched: ${uniqueSeeds.join(" & ")}`;
+      const reason =
+        mode === "hidden_gems"
+          ? `Hidden Gem (${(entry.item.rating || 0).toFixed(1)}★) — similar to ${uniqueSeeds.join(" & ")}`
+          : `Because you watched: ${uniqueSeeds.join(" & ")}`;
       const preview = toStremioPreview(entry.item, type, reason);
       if (preview) {
         ranked.push({ preview, finalScore });

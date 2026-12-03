@@ -3,7 +3,7 @@ import { getPersonalizedCatalog } from "./trakt.js";
 
 export const MANIFEST = {
   id: "com.dando.anime.absolute",
-  version: "1.1.0",
+  version: "1.2.0",
   name: "Anime Absolute + Filler",
   description:
     "Anime catalog/meta with Kitsu absolute episode numbering + [FILLER] tags, plus fast-updating Netflix-style Trakt recommendations.",
@@ -51,6 +51,30 @@ export const MANIFEST = {
       type: "series",
       id: "trakt_because_series",
       name: "Because You Watched",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "movie",
+      id: "trakt_trending_movies",
+      name: "Trending For You",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "trakt_trending_series",
+      name: "Trending For You",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "movie",
+      id: "trakt_gems_movies",
+      name: "Hidden Gems For You",
+      extra: [{ name: "skip", isRequired: false }],
+    },
+    {
+      type: "series",
+      id: "trakt_gems_series",
+      name: "Hidden Gems For You",
       extra: [{ name: "skip", isRequired: false }],
     },
   ],
@@ -109,7 +133,10 @@ export async function handleAddonRequest(pathname, origin) {
       const metas = await getCatalog({ catalogId, search, skip });
       return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
     }
-    const mode = catalogId.includes("because") ? "because_you_watched" : "top_picks";
+    let mode = "top_picks";
+    if (catalogId.includes("because")) mode = "because_you_watched";
+    else if (catalogId.includes("trending")) mode = "trending_for_you";
+    else if (catalogId.includes("gems")) mode = "hidden_gems";
     const metas = await getPersonalizedCatalog({ type, mode, skip });
     return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
   }
