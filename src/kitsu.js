@@ -80,7 +80,17 @@ export async function getCatalog({ catalogId, search = "", skip = 0 }) {
       fetchJson(`${KITSU_BASE}/anime?${params.toString()}`),
       getKitsuToImdbMap(),
     ]);
-    return (data.data || []).map((item) => toMetaPreview(item, imdbMap));
+    let items = data.data || [];
+    if (search) {
+      // Put main TV series before Specials/OVAs and sort by popularity
+      items = [...items].sort((a, b) => {
+        const aTv = a.attributes?.subtype === "TV" ? 1 : 0;
+        const bTv = b.attributes?.subtype === "TV" ? 1 : 0;
+        if (aTv !== bTv) return bTv - aTv;
+        return (b.attributes?.userCount || 0) - (a.attributes?.userCount || 0);
+      });
+    }
+    return items.map((item) => toMetaPreview(item, imdbMap));
   });
 }
 
