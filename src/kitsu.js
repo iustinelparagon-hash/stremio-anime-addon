@@ -1,5 +1,6 @@
 import { TtlCache } from "./cache.js";
 import { getFillerMap } from "./filler.js";
+import { getCinemetaEnrichment } from "./cinemeta.js";
 
 const KITSU_BASE = "https://kitsu.io/api/edge";
 const catalogCache = new TtlCache(15 * 60 * 1000); // 15 minutes
@@ -125,9 +126,11 @@ export async function getAnimeMeta(kitsuId) {
       ...(attrs.abbreviatedTitles || []),
     ];
 
-    const [episodes, fillerMap] = await Promise.all([
+    const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
+    const [episodes, fillerMap, cmeta] = await Promise.all([
       fetchAllEpisodes(kitsuId),
       getFillerMap(candidateTitles),
+      getCinemetaEnrichment(kitsuId, title, year),
     ]);
 
     const genres = (animeRes.included || [])
@@ -177,6 +180,7 @@ export async function getAnimeMeta(kitsuId) {
         released,
         overview: `${statusNote}${epAttrs.synopsis || ""}`.trim(),
         thumbnail:
+          cmeta.epThumbs.get(epNum) ||
           epAttrs.thumbnail?.original ||
           epAttrs.thumbnail?.large ||
           epAttrs.thumbnail?.medium ||
@@ -186,13 +190,13 @@ export async function getAnimeMeta(kitsuId) {
 
     videos.sort((a, b) => a.episode - b.episode);
 
-    const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
     return {
       id: `animeabs:${kitsuId}`,
       type: "anime",
       name: title,
+      logo: cmeta.logo,
       poster: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original,
-      background: attrs.coverImage?.original || attrs.coverImage?.large || undefined,
+      background: cmeta.background || attrs.coverImage?.original || attrs.coverImage?.large || undefined,
       description: attrs.synopsis || "",
       releaseInfo: year,
       genres,
