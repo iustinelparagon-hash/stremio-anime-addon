@@ -35,7 +35,7 @@ function toMetaPreview(item) {
   const attrs = item.attributes || {};
   const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
   return {
-    id: `kitsu:${item.id}`,
+    id: `animeabs:${item.id}`,
     type: "anime",
     name: pickTitle(attrs),
     poster: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original,
@@ -177,7 +177,7 @@ export async function getAnimeMeta(kitsuId) {
 
     const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
     return {
-      id: `kitsu:${kitsuId}`,
+      id: `animeabs:${kitsuId}`,
       type: "anime",
       name: title,
       poster: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original,

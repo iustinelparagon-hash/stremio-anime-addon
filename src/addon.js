@@ -2,13 +2,13 @@ import { getCatalog, getAnimeMeta } from "./kitsu.js";
 
 export const MANIFEST = {
   id: "com.dando.anime.absolute",
-  version: "1.0.0",
+  version: "1.0.1",
   name: "Anime Absolute + Filler",
   description:
     "Anime catalog and metadata with Kitsu absolute episode numbering (no broken seasons) and [FILLER] / [MIXED] tags.",
   resources: ["catalog", "meta"],
   types: ["anime"],
-  idPrefixes: ["kitsu:"],
+  idPrefixes: ["animeabs:"],
   catalogs: [
     {
       type: "anime",
@@ -81,7 +81,7 @@ export async function handleAddonRequest(pathname, origin) {
     return { status: 200, headers: jsonHeaders, body: JSON.stringify({ metas }) };
   }
 
-  const metaMatch = pathname.match(/^\/meta\/anime\/kitsu:(\d+)\.json$/);
+  const metaMatch = pathname.match(/^\/meta\/anime\/(?:animeabs|kitsu):(\d+)\.json$/);
   if (metaMatch) {
     const meta = await getAnimeMeta(metaMatch[1]);
     if (!meta) {
