@@ -46,11 +46,20 @@ export async function getImdbToKitsuMap() {
       for (const entry of list) {
         if (!entry.kitsu_id) continue;
         const kitsuId = String(entry.kitsu_id);
+        const isTv = String(entry.type || "").toUpperCase() === "TV";
         for (const imdbId of extractImdbIds(entry.imdb_id)) {
-          if (!reverse.has(imdbId) || Number(kitsuId) < Number(reverse.get(imdbId))) {
-            reverse.set(imdbId, kitsuId);
+          const prev = reverse.get(imdbId);
+          if (
+            !prev ||
+            (isTv && !prev.isTv) ||
+            (isTv === prev.isTv && Number(kitsuId) < Number(prev.kitsuId))
+          ) {
+            reverse.set(imdbId, { kitsuId, isTv });
           }
         }
+      }
+      for (const [imdbId, val] of reverse.entries()) {
+        reverse.set(imdbId, val.kitsuId);
       }
     } catch {
       // Ignore
