@@ -1,6 +1,7 @@
 import { TtlCache } from "./cache.js";
 import { getFillerMap } from "./filler.js";
 import { getCinemetaEnrichment, getKitsuToImdbMap } from "./cinemeta.js";
+import { getImdbPosterUrl } from "./posters.js";
 
 const KITSU_BASE = "https://kitsu.io/api/edge";
 const catalogCache = new TtlCache(15 * 60 * 1000); // 15 minutes
@@ -42,7 +43,7 @@ function toMetaPreview(item, imdbMap) {
     id: `animeabs:${item.id}`,
     type: "anime",
     name: pickTitle(attrs),
-    poster: imdbId ? `https://images.metahub.space/poster/medium/${imdbId}/img` : kitsuPoster,
+    poster: getImdbPosterUrl(imdbId) || kitsuPoster,
     posterShape: "poster",
     description: attrs.synopsis || "",
     releaseInfo: year,

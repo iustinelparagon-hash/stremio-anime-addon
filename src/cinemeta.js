@@ -1,4 +1,5 @@
 import { TtlCache } from "./cache.js";
+import { getImdbPosterUrl } from "./posters.js";
 
 const animeListCache = new TtlCache(24 * 60 * 60 * 1000); // 24 hours
 const cinemetaCache = new TtlCache(6 * 60 * 60 * 1000); // 6 hours
@@ -83,7 +84,7 @@ export async function getCinemetaEnrichment(kitsuId, title, year) {
       return {
         epThumbs,
         imdbId,
-        poster: `https://images.metahub.space/poster/medium/${imdbId}/img`,
+        poster: getImdbPosterUrl(imdbId),
         logo: meta.logo || undefined,
         background: meta.background || undefined,
       };

@@ -1,4 +1,5 @@
 import { TtlCache } from "./cache.js";
+import { getImdbPosterUrl } from "./posters.js";
 
 const TRAKT_BASE = "https://api.trakt.tv";
 const recoCache = new TtlCache(5 * 60 * 1000); // Fast 5-minute refresh
@@ -121,7 +122,7 @@ function toStremioPreview(item, type, reason) {
     id: imdbId,
     type,
     name: item.title,
-    poster: `https://images.metahub.space/poster/medium/${imdbId}/img`,
+    poster: getImdbPosterUrl(imdbId),
     posterShape: "poster",
     releaseInfo: item.year ? String(item.year) : undefined,
     genres: item.genres || [],
