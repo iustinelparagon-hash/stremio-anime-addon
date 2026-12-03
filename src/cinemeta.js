@@ -7,6 +7,11 @@ const cinemetaCache = new TtlCache(6 * 60 * 60 * 1000); // 6 hours
 const FRIBB_LIST_URL =
   "https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json";
 
+function extractImdbIds(val) {
+  const arr = Array.isArray(val) ? val : [val];
+  return arr.filter((x) => typeof x === "string" && x.startsWith("tt"));
+}
+
 export async function getKitsuToImdbMap() {
   return animeListCache.getOrFetch("fribb-map", async () => {
     const map = new Map();
@@ -17,8 +22,9 @@ export async function getKitsuToImdbMap() {
       if (!res.ok) return map;
       const list = await res.json();
       for (const entry of list) {
-        if (entry.kitsu_id && entry.imdb_id) {
-          map.set(String(entry.kitsu_id), entry.imdb_id);
+        const imdbs = extractImdbIds(entry.imdb_id);
+        if (entry.kitsu_id && imdbs.length > 0) {
+          map.set(String(entry.kitsu_id), imdbs[0]);
         }
       }
     } catch {
@@ -30,13 +36,24 @@ export async function getKitsuToImdbMap() {
 
 export async function getImdbToKitsuMap() {
   return animeListCache.getOrFetch("fribb-reverse-map", async () => {
-    const forward = await getKitsuToImdbMap();
     const reverse = new Map();
-    for (const [kitsuId, imdbId] of forward.entries()) {
-      // Keep the lowest Kitsu ID (main series, e.g. Naruto=11, One Piece=12)
-      if (!reverse.has(imdbId) || Number(kitsuId) < Number(reverse.get(imdbId))) {
-        reverse.set(imdbId, kitsuId);
+    try {
+      const res = await fetch(FRIBB_LIST_URL, {
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) return reverse;
+      const list = await res.json();
+      for (const entry of list) {
+        if (!entry.kitsu_id) continue;
+        const kitsuId = String(entry.kitsu_id);
+        for (const imdbId of extractImdbIds(entry.imdb_id)) {
+          if (!reverse.has(imdbId) || Number(kitsuId) < Number(reverse.get(imdbId))) {
+            reverse.set(imdbId, kitsuId);
+          }
+        }
       }
+    } catch {
+      // Ignore
     }
     return reverse;
   });
