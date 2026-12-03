@@ -333,8 +333,10 @@ export async function searchSeriesUnified(query, skip = 0) {
     const key = a.name.toLowerCase();
     if (seenNames.has(key)) continue;
     seenNames.add(key);
-    // If this IMDb ID is a multi-season split anime (not in imdbToKitsu), use tt... so all seasons load
-    const resolvedId = imdbId && !imdbToKitsu.has(imdbId) ? imdbId : a.id;
+    // If this IMDb ID is a multi-season split anime (not in imdbToKitsu), use tt... so all seasons load;
+    // otherwise normalize to the canonical animeabs:<kitsuId> (e.g. Fairy Tail Final Season -> 4676).
+    const mappedKitsu = imdbId ? imdbToKitsu.get(imdbId) : null;
+    const resolvedId = imdbId ? (mappedKitsu ? `animeabs:${mappedKitsu}` : imdbId) : a.id;
     filteredAnime.push(resolvedId === a.id ? a : { ...a, id: resolvedId });
   }
 
