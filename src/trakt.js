@@ -1,5 +1,5 @@
 import { TtlCache } from "./cache.js";
-import { getImdbPosterUrl } from "./posters.js";
+import { getImdbPosterUrl, getImdbBackgroundUrl, getImdbLogoUrl } from "./posters.js";
 import { getImdbToKitsuMap } from "./cinemeta.js";
 import { getCatalog as getKitsuCatalog } from "./kitsu.js";
 
@@ -83,10 +83,10 @@ function toStremioPreview(item, type, reason, imdbToKitsu) {
   const kitsuId = type === "series" ? imdbToKitsu?.get(imdbId) : null;
   const id = kitsuId ? `animeabs:${kitsuId}` : imdbId;
 
-  const overview = item.overview || "";
+  const overview = (item.overview || "").replace(/\s+/g, " ").trim();
   const description = overview
     ? reason
-      ? `${overview}\n\n${reason}`
+      ? `${overview} — ${reason}`
       : overview
     : reason || "";
 
@@ -95,6 +95,8 @@ function toStremioPreview(item, type, reason, imdbToKitsu) {
     type,
     name: item.title,
     poster: getImdbPosterUrl(imdbId),
+    background: getImdbBackgroundUrl(imdbId),
+    logo: getImdbLogoUrl(imdbId),
     posterShape: "poster",
     releaseInfo: item.year ? String(item.year) : undefined,
     genres: item.genres || [],

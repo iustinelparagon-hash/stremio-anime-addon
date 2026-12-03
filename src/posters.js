@@ -11,3 +11,11 @@ export function getImdbPosterUrl(imdbId) {
   }
   return `https://images.metahub.space/poster/medium/${imdbId}/img`;
 }
+
+export function getImdbBackgroundUrl(imdbId) {
+  return imdbId ? `https://images.metahub.space/background/medium/${imdbId}/img` : undefined;
+}
+
+export function getImdbLogoUrl(imdbId) {
+  return imdbId ? `https://images.metahub.space/logo/medium/${imdbId}/img` : undefined;
+}

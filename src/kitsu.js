@@ -1,7 +1,7 @@
 import { TtlCache } from "./cache.js";
 import { getFillerMap } from "./filler.js";
 import { getCinemetaEnrichment, getKitsuToImdbMap } from "./cinemeta.js";
-import { getImdbPosterUrl } from "./posters.js";
+import { getImdbPosterUrl, getImdbBackgroundUrl, getImdbLogoUrl } from "./posters.js";
 
 const KITSU_BASE = "https://kitsu.io/api/edge";
 const catalogCache = new TtlCache(15 * 60 * 1000); // 15 minutes
@@ -44,8 +44,14 @@ function toMetaPreview(item, imdbMap) {
     type: "series",
     name: pickTitle(attrs),
     poster: getImdbPosterUrl(imdbId) || kitsuPoster,
+    background:
+      getImdbBackgroundUrl(imdbId) ||
+      attrs.coverImage?.original ||
+      attrs.coverImage?.large ||
+      undefined,
+    logo: getImdbLogoUrl(imdbId),
     posterShape: "poster",
-    description: attrs.synopsis || "",
+    description: (attrs.synopsis || "").replace(/\s+/g, " ").trim(),
     releaseInfo: year,
   };
 }
