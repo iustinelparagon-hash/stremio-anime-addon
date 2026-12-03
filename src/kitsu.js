@@ -150,10 +150,10 @@ export async function getAnimeMeta(kitsuId) {
     ];
 
     const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
-    const [episodes, fillerMap, cmeta] = await Promise.all([
-      fetchAllEpisodes(kitsuId),
+    const episodes = await fetchAllEpisodes(kitsuId);
+    const [fillerMap, cmeta] = await Promise.all([
       getFillerMap(candidateTitles),
-      getCinemetaEnrichment(kitsuId, title, year),
+      getCinemetaEnrichment(kitsuId, title, year, episodes.length),
     ]);
 
     const genres = (animeRes.included || [])
@@ -170,10 +170,6 @@ export async function getAnimeMeta(kitsuId) {
 
     const videos = [];
     const seenEpNumbers = new Set();
-
-    const useTvMazeThumbs =
-      cmeta.epThumbs.size > 0 &&
-      (episodes.length >= 100 || cmeta.epThumbs.size <= Math.max(episodes.length * 1.35, episodes.length + 5));
 
     for (const ep of episodes) {
       const epAttrs = ep.attributes || {};
@@ -211,7 +207,7 @@ export async function getAnimeMeta(kitsuId) {
         released,
         overview: `${statusNote}${epAttrs.synopsis || ""}`.trim(),
         thumbnail:
-          (useTvMazeThumbs ? cmeta.epThumbs.get(epNum) : undefined) ||
+          cmeta.epThumbs.get(epNum) ||
           epAttrs.thumbnail?.original ||
           epAttrs.thumbnail?.large ||
           epAttrs.thumbnail?.medium ||

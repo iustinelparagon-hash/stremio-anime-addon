@@ -92,12 +92,18 @@ async function resolveImdbId(kitsuId, title, year) {
   }
 }
 
+function detectSeasonNumber(title) {
+  if (!title) return 1;
+  const m = title.match(/\b(?:season|part|cour)\s*(\d+)\b|\b(\d+)(?:st|nd|rd|th)\s+season\b/i);
+  return m ? Number(m[1] || m[2]) || 1 : 1;
+}
+
 /**
  * Fetch real HD per-episode thumbnails from TVmaze (zero 404s) + show logo/background from Cinemeta.
  * Returns { epThumbs: Map<number, string>, imdbId?: string, poster?: string, logo?: string, background?: string }.
  */
-export async function getCinemetaEnrichment(kitsuId, title, year) {
-  return cinemetaCache.getOrFetch(`cmeta:${kitsuId}`, async () => {
+export async function getCinemetaEnrichment(kitsuId, title, year, epCount = 0) {
+  return cinemetaCache.getOrFetch(`cmeta:${kitsuId}:${epCount}`, async () => {
     const epThumbs = new Map();
     const imdbId = await resolveImdbId(kitsuId, title, year);
     if (!imdbId) return { epThumbs };
@@ -123,7 +129,16 @@ export async function getCinemetaEnrichment(kitsuId, title, year) {
     ]);
 
     const regularEps = (tvmazeEps || []).filter((e) => e.number !== null && e.season > 0);
-    regularEps.forEach((e, idx) => {
+    let targetEps = regularEps;
+    if (epCount > 0 && epCount < 100 && regularEps.length > Math.max(epCount * 1.35, epCount + 5)) {
+      const seasonNum = detectSeasonNumber(title);
+      const seasonEps = regularEps.filter((e) => e.season === seasonNum);
+      if (seasonEps.length > 0) {
+        targetEps = seasonEps;
+      }
+    }
+
+    targetEps.forEach((e, idx) => {
       const img = e.image?.original || e.image?.medium;
       if (img) {
         epThumbs.set(idx + 1, img);
