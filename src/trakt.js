@@ -119,21 +119,24 @@ async function getUserProfile(cfg, type) {
 
     let activeSlug = slugs[0];
     let watched = [];
+    let history = [];
     let ratings = [];
     let favorites = [];
     let watchlist = [];
 
     for (const slug of slugs) {
       const u = encodeURIComponent(slug);
-      const [w, r, f, wl] = await Promise.all([
+      const [w, h, r, f, wl] = await Promise.all([
         traktGet(`/users/${u}/watched/${plural}?extended=full`, cfg).catch(() => []),
+        traktGet(`/users/${u}/history/${plural}?extended=full&limit=100`, cfg).catch(() => []),
         traktGet(`/users/${u}/ratings/${plural}?extended=full`, cfg).catch(() => []),
         traktGet(`/users/${u}/favorites/${plural}?extended=full`, cfg).catch(() => []),
         traktGet(`/users/${u}/watchlist/${plural}?extended=full`, cfg).catch(() => []),
       ]);
-      if (w.length > 0 || r.length > 0 || f.length > 0 || wl.length > 0) {
+      if (w.length > 0 || h.length > 0 || r.length > 0 || f.length > 0 || wl.length > 0) {
         activeSlug = slug;
         watched = w;
+        history = h;
         ratings = r;
         favorites = f;
         watchlist = wl;
@@ -141,11 +144,23 @@ async function getUserProfile(cfg, type) {
       }
     }
 
-    const watchedIds = new Set();
+    // Merge recent /history entries into watched if /watched missed recent scrobbles
+    const watchedById = new Map();
     for (const w of watched) {
       const id = w[kind]?.ids?.trakt;
-      if (id) watchedIds.add(id);
+      if (id) watchedById.set(id, w);
     }
+    for (const h of history) {
+      const item = h[kind];
+      const id = item?.ids?.trakt;
+      if (!id) continue;
+      if (!watchedById.has(id)) {
+        watchedById.set(id, { [kind]: item, plays: 1, last_watched_at: h.watched_at });
+      }
+    }
+    watched = [...watchedById.values()];
+
+    const watchedIds = new Set(watchedById.keys());
 
     const ratingMap = new Map();
     for (const r of ratings) {
@@ -264,8 +279,19 @@ async function buildRelatedRecommendations(cfg, profile, type, seeds, imdbToKits
   return ranked.map((r) => r.preview);
 }
 
+function titleMatchScore(title, query) {
+  const t = (title || "").toLowerCase().trim();
+  const q = (query || "").toLowerCase().trim();
+  if (!t || !q) return 0;
+  if (t === q) return 3;
+  if (t.startsWith(q)) return 2;
+  if (t.includes(q)) return 1;
+  return 0;
+}
+
 /**
- * Unified Series search: combines Kitsu anime (as animeabs:) + Trakt series.
+ * Unified Series search: combines Trakt series + Kitsu anime (as animeabs:),
+ * ranking exact/close title matches first so neither crowds out the other.
  */
 export async function searchSeriesUnified(query, skip = 0) {
   const cfg = getTraktConfig();
@@ -279,20 +305,35 @@ export async function searchSeriesUnified(query, skip = 0) {
       : Promise.resolve([]),
   ]);
 
-  const seenNames = new Set(animeResults.map((a) => a.name.toLowerCase()));
-  const merged = [...animeResults];
+  const traktPreviews = [];
+  const seenNames = new Set();
 
   for (const entry of traktResults) {
     const show = entry.show;
     if (!show?.ids?.imdb) continue;
-    if (imdbToKitsu.has(show.ids.imdb)) continue; // Already handled by Kitsu animeabs:
-    if (seenNames.has(show.title.toLowerCase())) continue;
-    seenNames.add(show.title.toLowerCase());
+    if (imdbToKitsu.has(show.ids.imdb)) continue; // Handled by Kitsu animeabs:
+    const key = show.title.toLowerCase();
+    if (seenNames.has(key)) continue;
+    seenNames.add(key);
     const preview = toStremioPreview(show, "series", "", imdbToKitsu);
-    if (preview) merged.push(preview);
+    if (preview) traktPreviews.push(preview);
   }
 
-  return merged.slice(0, 20);
+  const filteredAnime = animeResults.filter((a) => {
+    const key = a.name.toLowerCase();
+    if (seenNames.has(key)) return false;
+    seenNames.add(key);
+    return true;
+  });
+
+  // Interleave/sort by how closely the title matches the search query
+  const combined = [
+    ...traktPreviews.map((p, i) => ({ p, match: titleMatchScore(p.name, query), order: i })),
+    ...filteredAnime.map((p, i) => ({ p, match: titleMatchScore(p.name, query), order: i })),
+  ];
+  combined.sort((a, b) => b.match - a.match || a.order - b.order);
+
+  return combined.slice(0, 20).map((x) => x.p);
 }
 
 /**
@@ -357,6 +398,7 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
     }
 
     if (mode === "new_releases") {
+      const now = Date.now();
       const minYear = new Date().getFullYear() - 1;
       const items = await traktGet(
         `/${plural}/popular?years=${minYear}-${minYear + 1}&extended=full&limit=40`,
@@ -365,6 +407,8 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
       const ranked = [];
       for (const cand of items) {
         if (!cand?.ids?.imdb || watchedIds.has(cand.ids.trakt)) continue;
+        const releaseDate = cand.released || cand.first_aired;
+        if (releaseDate && Date.parse(releaseDate) > now) continue;
         const finalScore = scoreByTaste(cand, genreAffinity);
         const preview = toStremioPreview(cand, type, `New Release (${cand.year || minYear})`, imdbToKitsu);
         if (preview) ranked.push({ preview, finalScore });

@@ -1,9 +1,10 @@
 /**
- * Simple in-memory TTL cache to avoid hammering Kitsu and AnimeFillerList APIs.
+ * Simple bounded in-memory TTL cache to avoid hammering APIs and keep RAM bounded.
  */
 export class TtlCache {
-  constructor(defaultTtlMs = 30 * 60 * 1000) {
+  constructor(defaultTtlMs = 30 * 60 * 1000, maxEntries = 150) {
     this.defaultTtlMs = defaultTtlMs;
+    this.maxEntries = maxEntries;
     this.store = new Map();
   }
 
@@ -18,6 +19,12 @@ export class TtlCache {
   }
 
   set(key, value, ttlMs = this.defaultTtlMs) {
+    if (this.store.has(key)) {
+      this.store.delete(key);
+    } else if (this.store.size >= this.maxEntries) {
+      const oldestKey = this.store.keys().next().value;
+      if (oldestKey !== undefined) this.store.delete(oldestKey);
+    }
     this.store.set(key, {
       value,
       expiresAt: Date.now() + ttlMs,

@@ -171,6 +171,10 @@ export async function getAnimeMeta(kitsuId) {
     const videos = [];
     const seenEpNumbers = new Set();
 
+    const useTvMazeThumbs =
+      cmeta.epThumbs.size > 0 &&
+      (episodes.length >= 100 || cmeta.epThumbs.size <= Math.max(episodes.length * 1.35, episodes.length + 5));
+
     for (const ep of episodes) {
       const epAttrs = ep.attributes || {};
       const epNum = epAttrs.number;
@@ -207,7 +211,7 @@ export async function getAnimeMeta(kitsuId) {
         released,
         overview: `${statusNote}${epAttrs.synopsis || ""}`.trim(),
         thumbnail:
-          cmeta.epThumbs.get(epNum) ||
+          (useTvMazeThumbs ? cmeta.epThumbs.get(epNum) : undefined) ||
           epAttrs.thumbnail?.original ||
           epAttrs.thumbnail?.large ||
           epAttrs.thumbnail?.medium ||
