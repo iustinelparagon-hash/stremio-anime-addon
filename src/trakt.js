@@ -322,18 +322,21 @@ export async function searchSeriesUnified(query, skip = 0) {
     if (preview) traktPreviews.push(preview);
   }
 
-  const filteredAnime = animeResults.filter((a) => {
+  const filteredAnime = [];
+  for (const a of animeResults) {
     const kitsuId = a.id.replace("animeabs:", "");
     const imdbId = kitsuToImdb.get(kitsuId);
     if (imdbId) {
-      if (seenImdb.has(imdbId)) return false;
+      if (seenImdb.has(imdbId)) continue;
       seenImdb.add(imdbId);
     }
     const key = a.name.toLowerCase();
-    if (seenNames.has(key)) return false;
+    if (seenNames.has(key)) continue;
     seenNames.add(key);
-    return true;
-  });
+    // If this IMDb ID is a multi-season split anime (not in imdbToKitsu), use tt... so all seasons load
+    const resolvedId = imdbId && !imdbToKitsu.has(imdbId) ? imdbId : a.id;
+    filteredAnime.push(resolvedId === a.id ? a : { ...a, id: resolvedId });
+  }
 
   // Interleave/sort by how closely the title matches the search query
   const combined = [
