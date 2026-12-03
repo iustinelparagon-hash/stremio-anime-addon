@@ -207,6 +207,7 @@ export async function getAnimeMeta(kitsuId) {
         released,
         overview: `${statusNote}${epAttrs.synopsis || ""}`.trim(),
         thumbnail:
+          cmeta.epThumbs.get(epNum) ||
           epAttrs.thumbnail?.original ||
           epAttrs.thumbnail?.large ||
           epAttrs.thumbnail?.medium ||

@@ -93,8 +93,8 @@ async function resolveImdbId(kitsuId, title, year) {
 }
 
 /**
- * Fetch HD per-episode thumbnails and show logo/background from Cinemeta.
- * Returns { epThumbs: Map<number, string>, logo?: string, background?: string }.
+ * Fetch real HD per-episode thumbnails from TVmaze (zero 404s) + show logo/background from Cinemeta.
+ * Returns { epThumbs: Map<number, string>, imdbId?: string, poster?: string, logo?: string, background?: string }.
  */
 export async function getCinemetaEnrichment(kitsuId, title, year) {
   return cinemetaCache.getOrFetch(`cmeta:${kitsuId}`, async () => {
@@ -102,34 +102,41 @@ export async function getCinemetaEnrichment(kitsuId, title, year) {
     const imdbId = await resolveImdbId(kitsuId, title, year);
     if (!imdbId) return { epThumbs };
 
-    try {
-      const res = await fetch(`https://v3-cinemeta.strem.io/meta/series/${imdbId}.json`, {
+    const [cmetaRes, tvmazeEps] = await Promise.all([
+      fetch(`https://v3-cinemeta.strem.io/meta/series/${imdbId}.json`, {
         signal: AbortSignal.timeout(8000),
-      });
-      if (!res.ok) return { epThumbs };
-      const data = await res.json();
-      const meta = data.meta;
-      if (!meta) return { epThumbs };
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`https://api.tvmaze.com/lookup/shows?imdb=${imdbId}`, {
+        signal: AbortSignal.timeout(6000),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((show) =>
+          show?.id
+            ? fetch(`https://api.tvmaze.com/shows/${show.id}/episodes`, {
+                signal: AbortSignal.timeout(8000),
+              }).then((r) => (r.ok ? r.json() : []))
+            : []
+        )
+        .catch(() => []),
+    ]);
 
-      const regularVideos = (meta.videos || [])
-        .filter((v) => Number(v.season) > 0 && Number(v.episode) > 0)
-        .sort((a, b) => a.season - b.season || a.episode - b.episode);
+    const regularEps = (tvmazeEps || []).filter((e) => e.number !== null && e.season > 0);
+    regularEps.forEach((e, idx) => {
+      const img = e.image?.original || e.image?.medium;
+      if (img) {
+        epThumbs.set(idx + 1, img);
+      }
+    });
 
-      regularVideos.forEach((v, idx) => {
-        if (v.thumbnail) {
-          epThumbs.set(idx + 1, v.thumbnail);
-        }
-      });
-
-      return {
-        epThumbs,
-        imdbId,
-        poster: getImdbPosterUrl(imdbId),
-        logo: meta.logo || undefined,
-        background: meta.background || undefined,
-      };
-    } catch {
-      return { epThumbs };
-    }
+    const meta = cmetaRes?.meta;
+    return {
+      epThumbs,
+      imdbId,
+      poster: getImdbPosterUrl(imdbId),
+      logo: meta?.logo || undefined,
+      background: meta?.background || undefined,
+    };
   });
 }
