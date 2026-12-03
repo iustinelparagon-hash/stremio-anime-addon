@@ -128,6 +128,27 @@ export async function handleAddonRequest(pathname, origin) {
   if (pathname === "/health") {
     const cid = (process.env.TRAKT_CLIENT_ID || "").trim();
     const user = (process.env.TRAKT_USERNAME || "").trim();
+    let traktDiag = null;
+    if (cid && user) {
+      try {
+        const res = await fetch(
+          `https://api.trakt.tv/users/${encodeURIComponent(user)}/watched/movies`,
+          {
+            headers: {
+              "Content-Type": "application/json",
+              "trakt-api-version": "2",
+              "trakt-api-key": cid,
+              "User-Agent": "StremioPersonalReco/1.0",
+            },
+            signal: AbortSignal.timeout(5000),
+          }
+        );
+        const txt = await res.text();
+        traktDiag = { status: res.status, bodyPreview: txt.slice(0, 120) };
+      } catch (e) {
+        traktDiag = { error: e.message };
+      }
+    }
     return {
       status: 200,
       headers: jsonHeaders,
@@ -138,6 +159,7 @@ export async function handleAddonRequest(pathname, origin) {
         traktClientIdLen: cid.length,
         hasTraktUsername: Boolean(user),
         traktUsername: user || null,
+        traktDiag,
       }),
     };
   }
