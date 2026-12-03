@@ -69,31 +69,49 @@ function buildGenreAffinity(watchedItems, ratingMap) {
 }
 
 /**
- * Select top weighted seed items (recent + high-rated + multi-play).
+ * Select top weighted seed items from watched, ratings, and favorites.
  */
-function pickSeeds(watchedItems, ratingMap, kind, limit = 8) {
-  const scored = [];
+function pickSeeds(watchedItems, ratingItems, favoriteItems, ratingMap, kind, limit = 8) {
+  const byTraktId = new Map();
+
   for (const entry of watchedItems) {
     const item = entry[kind];
-    if (!item?.ids?.trakt) continue;
+    const traktId = item?.ids?.trakt;
+    if (!traktId) continue;
 
-    const traktId = item.ids.trakt;
     const rating = ratingMap.get(traktId);
-    if (rating !== undefined && rating <= 5) continue; // Skip disliked items as seeds
+    if (rating !== undefined && rating <= 5) continue;
 
     const recency = recencyWeight(entry.last_watched_at);
     const playBoost = Math.min(2.0, 1 + Math.log10(Math.max(1, entry.plays || 1)));
     const ratingBoost = rating ? 0.5 + rating / 5 : 1.0;
 
-    scored.push({
+    byTraktId.set(traktId, {
       item,
       score: recency * playBoost * ratingBoost,
-      lastWatched: entry.last_watched_at || "",
     });
   }
 
-  scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit);
+  for (const entry of favoriteItems) {
+    const item = entry[kind];
+    const traktId = item?.ids?.trakt;
+    if (!traktId) continue;
+    const prev = byTraktId.get(traktId);
+    const score = Math.max(prev?.score || 0, 2.2 * recencyWeight(entry.listed_at));
+    byTraktId.set(traktId, { item, score });
+  }
+
+  for (const entry of ratingItems) {
+    const item = entry[kind];
+    const traktId = item?.ids?.trakt;
+    if (!traktId || (entry.rating || 0) <= 5) continue;
+    if (!byTraktId.has(traktId)) {
+      const score = (entry.rating / 5) * recencyWeight(entry.rated_at);
+      byTraktId.set(traktId, { item, score });
+    }
+  }
+
+  return [...byTraktId.values()].sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 function toStremioPreview(item, type, reason) {
@@ -128,9 +146,10 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
 
   const allRanked = await recoCache.getOrFetch(cacheKey, async () => {
     const userPath = encodeURIComponent(cfg.username);
-    const [watched, ratings] = await Promise.all([
-      traktGet(`/users/${userPath}/watched/${plural}?extended=full`, cfg),
-      traktGet(`/users/${userPath}/ratings/${plural}`, cfg).catch(() => []),
+    const [watched, ratings, favorites] = await Promise.all([
+      traktGet(`/users/${userPath}/watched/${plural}?extended=full`, cfg).catch(() => []),
+      traktGet(`/users/${userPath}/ratings/${plural}?extended=full`, cfg).catch(() => []),
+      traktGet(`/users/${userPath}/favorites/${plural}?extended=full`, cfg).catch(() => []),
     ]);
 
     const watchedIds = new Set();
@@ -142,12 +161,27 @@ export async function getPersonalizedCatalog({ type, mode = "top_picks", skip = 
     const ratingMap = new Map();
     for (const r of ratings) {
       const id = r[kind]?.ids?.trakt;
-      if (id && r.rating) ratingMap.set(id, r.rating);
+      if (id && r.rating) {
+        ratingMap.set(id, r.rating);
+        watchedIds.add(id);
+      }
+    }
+    for (const f of favorites) {
+      const id = f[kind]?.ids?.trakt;
+      if (id) watchedIds.add(id);
     }
 
-    const genreAffinity = buildGenreAffinity(watched, ratingMap);
-    const seeds = pickSeeds(watched, ratingMap, kind, mode === "because_you_watched" ? 3 : 8);
-    if (seeds.length === 0) return [];
+    const combinedForGenre = [...watched, ...favorites, ...ratings];
+    const genreAffinity = buildGenreAffinity(combinedForGenre, ratingMap);
+    const seeds = pickSeeds(
+      watched,
+      ratings,
+      favorites,
+      ratingMap,
+      kind,
+      mode === "because_you_watched" ? 3 : 8
+    );
+    if (seeds.length === 0 && mode !== "trending_for_you") return [];
 
     // Fetch related items for each seed (plus trending for 'trending_for_you' mode) in parallel
     const [relatedLists, trendingItems] = await Promise.all([
