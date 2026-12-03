@@ -6,7 +6,7 @@ const cinemetaCache = new TtlCache(6 * 60 * 60 * 1000); // 6 hours
 const FRIBB_LIST_URL =
   "https://raw.githubusercontent.com/Fribb/anime-lists/master/anime-list-mini.json";
 
-async function getKitsuToImdbMap() {
+export async function getKitsuToImdbMap() {
   return animeListCache.getOrFetch("fribb-map", async () => {
     const map = new Map();
     try {
@@ -82,6 +82,8 @@ export async function getCinemetaEnrichment(kitsuId, title, year) {
 
       return {
         epThumbs,
+        imdbId,
+        poster: `https://images.metahub.space/poster/medium/${imdbId}/img`,
         logo: meta.logo || undefined,
         background: meta.background || undefined,
       };

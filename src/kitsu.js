@@ -1,6 +1,6 @@
 import { TtlCache } from "./cache.js";
 import { getFillerMap } from "./filler.js";
-import { getCinemetaEnrichment } from "./cinemeta.js";
+import { getCinemetaEnrichment, getKitsuToImdbMap } from "./cinemeta.js";
 
 const KITSU_BASE = "https://kitsu.io/api/edge";
 const catalogCache = new TtlCache(15 * 60 * 1000); // 15 minutes
@@ -32,14 +32,17 @@ function pickTitle(attrs) {
   );
 }
 
-function toMetaPreview(item) {
+function toMetaPreview(item, imdbMap) {
   const attrs = item.attributes || {};
   const year = attrs.startDate ? attrs.startDate.slice(0, 4) : undefined;
+  const imdbId = imdbMap?.get(String(item.id));
+  const kitsuPoster =
+    attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original;
   return {
     id: `animeabs:${item.id}`,
     type: "anime",
     name: pickTitle(attrs),
-    poster: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original,
+    poster: imdbId ? `https://images.metahub.space/poster/medium/${imdbId}/img` : kitsuPoster,
     posterShape: "poster",
     description: attrs.synopsis || "",
     releaseInfo: year,
@@ -66,8 +69,11 @@ export async function getCatalog({ catalogId, search = "", skip = 0 }) {
       params.set("sort", "-userCount");
     }
 
-    const data = await fetchJson(`${KITSU_BASE}/anime?${params.toString()}`);
-    return (data.data || []).map(toMetaPreview);
+    const [data, imdbMap] = await Promise.all([
+      fetchJson(`${KITSU_BASE}/anime?${params.toString()}`),
+      getKitsuToImdbMap(),
+    ]);
+    return (data.data || []).map((item) => toMetaPreview(item, imdbMap));
   });
 }
 
@@ -198,7 +204,11 @@ export async function getAnimeMeta(kitsuId) {
       type: "anime",
       name: title,
       logo: cmeta.logo,
-      poster: attrs.posterImage?.large || attrs.posterImage?.medium || attrs.posterImage?.original,
+      poster:
+        cmeta.poster ||
+        attrs.posterImage?.large ||
+        attrs.posterImage?.medium ||
+        attrs.posterImage?.original,
       background: cmeta.background || attrs.coverImage?.original || attrs.coverImage?.large || undefined,
       description: attrs.synopsis || "",
       releaseInfo: year,
